@@ -59,7 +59,7 @@ export function Dashboard() {
   const menusPengawas = [
     { id: 'home', icon: LayoutDashboard, label: 'Dashboard Pengawas' },
     { type: 'label', label: 'Aktivitas Ujian' },
-    { id: 'input_cp', icon: Target, label: 'Input CP' },
+    { id: 'input_cp', icon: Target, label: 'Input Tujuan Pembelajaran' },
     { id: 'monitor', icon: Radio, label: 'Live Monitor' },
     { id: 'koreksi', icon: PenTool, label: 'Koreksi Essay' },
     { id: 'pemahaman_siswa', icon: BarChart3, label: 'Pemahaman Siswa' },

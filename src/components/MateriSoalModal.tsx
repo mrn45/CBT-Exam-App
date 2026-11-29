@@ -314,7 +314,7 @@ export function MateriSoalModal({
 
                 {cpSuggestions.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <span className="text-[11px] font-semibold text-slate-500 mr-1">Saran dari CP:</span>
+                    <span className="text-[11px] font-semibold text-slate-500 mr-1">Saran dari Tujuan Pembelajaran:</span>
                     {cpSuggestions.slice(0, 8).map(cp => (
                       <button
                         key={cp}

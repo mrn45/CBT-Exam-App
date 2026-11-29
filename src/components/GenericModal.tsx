@@ -448,10 +448,13 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
 
                 if ((c === 'capaian_pembelajaran' || c === 'deskripsi') && colName === 'capaian_pembelajaran' && !initialData?.id) {
                     if (c === 'deskripsi') return null;
+                    const isPengawasRole = user?.role === 'Pengawas' || user?.role === 'Guru';
                     return (
                        <div key="cp_multi" className="space-y-4 pt-2">
                          <div className="flex justify-between items-center bg-slate-50 p-4 border border-slate-200 rounded-xl">
-                            <label className="block text-sm font-semibold text-slate-700">Jumlah CP yang akan di input</label>
+                            <label className="block text-sm font-semibold text-slate-700">
+                              {isPengawasRole ? 'Jumlah Tujuan Pembelajaran yang akan diinput' : 'Jumlah CP yang akan di input'}
+                            </label>
                             <input 
                                type="number" 
                                min="1" 
@@ -470,9 +473,13 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
                          </div>
                          {cpList.map((cp, idx) => (
                            <div key={idx} className="bg-slate-50 p-4 border border-slate-200 rounded-xl space-y-4">
-                              <h4 className="font-bold text-slate-700 text-sm">Capaian Pembelajaran {idx + 1}</h4>
+                              <h4 className="font-bold text-slate-700 text-sm">
+                                {isPengawasRole ? `Tujuan Pembelajaran ${idx + 1}` : `Capaian Pembelajaran ${idx + 1}`}
+                              </h4>
                               <div>
-                                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Capaian Pembelajaran</label>
+                                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">
+                                  {isPengawasRole ? 'Tujuan Pembelajaran yang Dicapai' : 'Capaian Pembelajaran'}
+                                </label>
                                 <textarea
                                   required
                                   maxLength={100}
@@ -482,7 +489,7 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
                                      cl[idx].capaian_pembelajaran = e.target.value;
                                      setCpList(cl);
                                   }}
-                                  placeholder="Maksimal 100 karakter..."
+                                  placeholder={isPengawasRole ? 'Tuliskan tujuan pembelajaran yang dicapai (maks. 100 karakter)...' : 'Maksimal 100 karakter...'}
                                   className="w-full bg-white border border-slate-200 p-3.5 rounded-xl text-slate-900 outline-none focus:border-violet-500 min-h-[80px]"
                                 ></textarea>
                                 <p className="text-xs text-right mt-1 text-slate-500">{cp.capaian_pembelajaran.length}/100</p>
@@ -507,9 +514,12 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
                 }
 
                 if (c === 'capaian_pembelajaran' || c === 'deskripsi') {
+                   const isPengawasRole = user?.role === 'Pengawas' || user?.role === 'Guru';
                    return (
                      <div key={c}>
-                       <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">{c.replace(/_/g, ' ')}</label>
+                       <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">
+                         {c === 'capaian_pembelajaran' && isPengawasRole ? 'Tujuan Pembelajaran yang Dicapai' : c.replace(/_/g, ' ')}
+                       </label>
                        <textarea 
                            required 
                            maxLength={c === 'capaian_pembelajaran' ? 100 : undefined}

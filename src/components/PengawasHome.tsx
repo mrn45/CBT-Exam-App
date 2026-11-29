@@ -6,7 +6,7 @@ export function PengawasHome({ onNavigate }: { onNavigate: (path: string) => voi
   const { user, settings } = useApp();
 
   const shortcuts = [
-    { id: 'input_cp', label: 'Input CP', icon: Target, desc: 'Input Capaian Pembelajaran untuk ujian', color: 'text-blue-600', bg: 'bg-blue-50', hover: 'hover:border-blue-300 hover:shadow-blue-200/50' },
+    { id: 'input_cp', label: 'Input Tujuan Pembelajaran', icon: Target, desc: 'Input Tujuan Pembelajaran yang dicapai untuk ujian', color: 'text-blue-600', bg: 'bg-blue-50', hover: 'hover:border-blue-300 hover:shadow-blue-200/50' },
     { id: 'monitor', label: 'Live Monitor', icon: Radio, desc: 'Pantau progres ujian siswa secara real-time', color: 'text-rose-600', bg: 'bg-rose-50', hover: 'hover:border-rose-300 hover:shadow-rose-200/50' },
     { id: 'koreksi', label: 'Koreksi Essay', icon: PenTool, desc: 'Periksa dan nilai jawaban essay siswa', color: 'text-amber-600', bg: 'bg-amber-50', hover: 'hover:border-amber-300 hover:shadow-amber-200/50' },
     { id: 'pemahaman_siswa', label: 'Pemahaman Siswa', icon: BarChart3, desc: 'Persentase pemahaman soal per kelas dan per materi', color: 'text-violet-600', bg: 'bg-violet-50', hover: 'hover:border-violet-300 hover:shadow-violet-200/50' },

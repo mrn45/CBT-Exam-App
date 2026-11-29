@@ -131,7 +131,9 @@ export function GenericView({ menu }: { menu: string }) {
     }
   }, [menu, realTimeRefresh]);
 
-  const title = menu.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
+  const title = menu === 'input_cp'
+    ? 'Input Tujuan Pembelajaran'
+    : menu.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
   
   const getMenuSchema = () => {
     if (menu === 'data_kelas') return ['id', 'nama', 'tingkat'];
@@ -640,7 +642,11 @@ export function GenericView({ menu }: { menu: string }) {
           </div>
           <div>
             <h3 className="text-xl font-semibold text-slate-900 tracking-tight">{title}</h3>
-            <p className="text-sm text-slate-500 mt-0.5">Kelola data {title.toLowerCase()} pada sistem</p>
+            <p className="text-sm text-slate-500 mt-0.5">
+              {menu === 'input_cp'
+                ? 'Kelola tujuan pembelajaran yang dicapai pada sistem'
+                : `Kelola data ${title.toLowerCase()} pada sistem`}
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-3 w-full sm:w-auto">
@@ -787,7 +793,13 @@ export function GenericView({ menu }: { menu: string }) {
                 <tr>
                   {schema.map(c => (
                     <th key={c} className="px-6 py-4 font-semibold uppercase text-xs tracking-wider text-slate-500">
-                      {c === 'nilai_katrol' ? 'NILAI AKHIR' : c === 'nilai_kkm' ? 'NILAI KKTP' : c.replace(/_/g, ' ')}
+                      {c === 'nilai_katrol'
+                        ? 'NILAI AKHIR'
+                        : c === 'nilai_kkm'
+                          ? 'NILAI KKTP'
+                          : c === 'capaian_pembelajaran' && menu === 'input_cp'
+                            ? 'TUJUAN PEMBELAJARAN'
+                            : c.replace(/_/g, ' ')}
                     </th>
                   ))}
                   {menu !== 'log_aktivitas' && (
