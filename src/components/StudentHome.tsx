@@ -30,6 +30,10 @@ export function StudentHome({ onStartExam }: { onStartExam: (exam: Ujian) => voi
       toast('Ujian sudah dikerjakan dan telah terkunci!', 'warning');
       return;
     }
+    if (exam.status_pengerjaan === 'Terindikasi Curang') {
+      toast('Ujian dihentikan karena terindikasi curang. Hubungi pengawas untuk informasi lebih lanjut.', 'error');
+      return;
+    }
     
     // Simulate beginning
     const startRes = await api.call('mulai_ujian', { id_ujian: exam.id, id_siswa: user?.id_siswa });
@@ -37,7 +41,8 @@ export function StudentHome({ onStartExam }: { onStartExam: (exam: Ujian) => voi
     if (startRes.success) {
       const examWithAnswers = {
         ...startRes.data.ujian,
-        jawaban_sementara: startRes.data.jawaban_sementara
+        jawaban_sementara: startRes.data.jawaban_sementara,
+        pelanggaran: startRes.data.pelanggaran || 0
       };
       onStartExam(examWithAnswers);
     } else {
@@ -87,6 +92,7 @@ export function StudentHome({ onStartExam }: { onStartExam: (exam: Ujian) => voi
                        {u.nama_mapel}
                      </span>
                      <span className={`text-[10px] font-bold uppercase border px-2.5 py-1 rounded-md tracking-wider ${
+                        u.status_pengerjaan === 'Terindikasi Curang' ? 'bg-rose-500/15 text-rose-600 border-rose-500/30' :
                         u.status_pengerjaan === 'Selesai' ? 'bg-green-500/10 text-green-500 border-green-500/20' :
                         u.status_pengerjaan === 'Mengerjakan' ? 'bg-amber-500/10 text-amber-500 border-amber-500/20' :
                         'bg-violet-500/10 text-violet-400 border-violet-500/20'
@@ -106,11 +112,13 @@ export function StudentHome({ onStartExam }: { onStartExam: (exam: Ujian) => voi
                 <button 
                   onClick={() => handleStartExam(u)}
                   className={`w-full font-medium py-4 rounded-xl flex items-center justify-center gap-2 btn-touch relative z-10 ${
+                    u.status_pengerjaan === 'Terindikasi Curang' ? 'bg-rose-100 text-rose-700 border border-rose-200' :
                     u.status_pengerjaan === 'Selesai' ? 'bg-slate-200 text-slate-500 hover:bg-slate-100' :
                     u.status_pengerjaan === 'Mengerjakan' ? 'bg-amber-600 text-white shadow-[0_4px_15px_rgba(217,119,6,0.3)]' :
                     'bg-violet-600 text-white shadow-[0_4px_15px_rgba(139,92,246,0.3)]'
                   }`}
                 >
+                  {u.status_pengerjaan === 'Terindikasi Curang' && <><Lock className="w-4 h-4 text-rose-500" /> Dihentikan (Terindikasi Curang)</>}
                   {u.status_pengerjaan === 'Selesai' && <><Lock className="w-4 h-4 text-slate-400" /> Ujian Terkunci</>}
                   {u.status_pengerjaan === 'Mengerjakan' && <><PlayCircle className="w-5 h-5" /> Lanjutkan Pengerjaan</>}
                   {u.status_pengerjaan === 'Belum Mulai' && <><PlayCircle className="w-5 h-5" /> Mulai Ujian</>}

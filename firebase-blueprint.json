@@ -68,6 +68,8 @@
         "min_kumpul": { "type": "number" },
         "kunci_jawaban": { "type": "object" },
         "kunci_jawaban_kelas": { "type": "object" },
+        "jenis_soal": { "type": "object" },
+        "jenis_soal_kelas": { "type": "object" },
         "materi_soal": { "type": "object" },
         "materi_soal_kelas": { "type": "object" }
       },
@@ -97,6 +99,9 @@
         "status": { "type": "string" },
         "jawaban_essay": { "type": "string" },
         "status_koreksi": { "type": "string" },
+        "pelanggaran": { "type": "number" },
+        "terindikasi_curang": { "type": "boolean" },
+        "alasan_pelanggaran": { "type": "string" },
         "createdAt": { "type": "number", "description": "Timestamp when the exam was completed" }
       },
       "required": ["id_ujian", "id_siswa"]
@@ -109,7 +114,10 @@
         "id_ujian": { "type": "string" },
         "id_siswa": { "type": "string" },
         "status": { "type": "string" },
-        "terjawab": { "type": "number" }
+        "terjawab": { "type": "number" },
+        "pelanggaran": { "type": "number" },
+        "terindikasi_curang": { "type": "boolean" },
+        "alasan_pelanggaran": { "type": "string" }
       },
       "required": ["id_ujian", "id_siswa"]
     }

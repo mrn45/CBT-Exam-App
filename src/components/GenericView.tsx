@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/context';
 import { toast } from './ui/Toast';
-import { Layers, Plus, Search, Filter, Download, Upload, RefreshCw } from 'lucide-react';
+import { Layers, Plus, Search, Filter, Download, Upload, RefreshCw, ShieldAlert, Check } from 'lucide-react';
 import { motion } from 'motion/react';
 import { GenericModal } from './GenericModal';
 import { db } from '../lib/firebase';
 import { deleteDoc, doc, updateDoc, collection, getDocs, query, where, setDoc } from 'firebase/firestore';
+import { isCheatingStatus, MAX_VIOLATION_WARNINGS } from '../lib/examSecurity';
+import { JenisSoal, parseAnswerOptions, toggleComplexOption } from '../lib/questionTypes';
 import * as XLSX from 'xlsx';
 
 export function GenericView({ menu }: { menu: string }) {
@@ -133,7 +135,9 @@ export function GenericView({ menu }: { menu: string }) {
 
   const title = menu === 'input_cp'
     ? 'Input Tujuan Pembelajaran'
-    : menu.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
+    : menu === 'data_cp'
+      ? 'Data TP'
+      : menu.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
   
   const getMenuSchema = () => {
     if (menu === 'data_kelas') return ['id', 'nama', 'tingkat'];
@@ -145,7 +149,7 @@ export function GenericView({ menu }: { menu: string }) {
     if (menu === 'ujian') return ['judul', 'id_mapel', 'id_kelas', 'waktu_mulai', 'durasi_menit', 'min_kumpul', 'jml_soal', 'jml_essay', 'jml_opsi', 'nilai_kkm', 'status', 'file_pdf'];
     if (menu === 'rekap' || menu === 'katrol') return ['id_siswa', 'nilai_asli', 'nilai_harian', 'nilai_tugas', 'nilai_katrol', 'status', 'status_koreksi'];
     if (menu === 'koreksi') return ['id_ujian', 'id_siswa', 'nilai_asli', 'status', 'jawaban_essay', 'status_koreksi'];
-    if (menu === 'monitor') return ['id_ujian', 'id_siswa', 'status', 'terjawab'];
+    if (menu === 'monitor') return ['id_ujian', 'id_siswa', 'status', 'pelanggaran', 'terjawab'];
     if (menu === 'log_aktivitas') return ['timestamp', 'role', 'nama_user', 'aktivitas'];
     return null;
   };
@@ -248,24 +252,29 @@ export function GenericView({ menu }: { menu: string }) {
   const [kunciModalUjian, setKunciModalUjian] = useState<any>(null);
   const [tempKunci, setTempKunci] = useState<Record<number, string>>({});
   const [tempBobot, setTempBobot] = useState<Record<number, number>>({});
+  const [tempJenis, setTempJenis] = useState<Record<number, JenisSoal>>({});
   const [selectedKelasId, setSelectedKelasId] = useState<string>('');
   const [tempKunciKelas, setTempKunciKelas] = useState<Record<string, Record<number, string>>>({});
   const [tempBobotKelas, setTempBobotKelas] = useState<Record<string, Record<number, number>>>({});
+  const [tempJenisKelas, setTempJenisKelas] = useState<Record<string, Record<number, JenisSoal>>>({});
 
   const handleEditKunci = (row: any) => {
     setKunciModalUjian(row);
     setTempKunci(row.kunci_jawaban || {});
     setTempBobot(row.bobot_jawaban || {});
+    setTempJenis(row.jenis_soal || {});
     
     if (row.id_kelas === 'ALL') {
       const eligible = Object.keys(row.link_soal_kelas || {}).filter(kId => row.link_soal_kelas[kId]);
       setSelectedKelasId(eligible[0] || '');
       setTempKunciKelas(row.kunci_jawaban_kelas || {});
       setTempBobotKelas(row.bobot_jawaban_kelas || {});
+      setTempJenisKelas(row.jenis_soal_kelas || {});
     } else {
       setSelectedKelasId('');
       setTempKunciKelas({});
       setTempBobotKelas({});
+      setTempJenisKelas({});
     }
   };
 
@@ -290,6 +299,52 @@ export function GenericView({ menu }: { menu: string }) {
     } else {
       setTempKunci(prev => ({ ...prev, [num]: val }));
     }
+  };
+
+  const getActiveJenis = (num: number): JenisSoal => {
+    const rawJenis =
+      kunciModalUjian?.id_kelas === 'ALL'
+        ? selectedKelasId
+          ? tempJenisKelas[selectedKelasId]?.[num]
+          : undefined
+        : tempJenis[num];
+    if (rawJenis === 'PG' || rawJenis === 'PG_KOMPLEKS') return rawJenis;
+    // Infer PG_KOMPLEKS if existing key already has >1 option
+    if (parseAnswerOptions(getActiveKunci(num)).length > 1) return 'PG_KOMPLEKS';
+    return 'PG';
+  };
+
+  const setActiveJenis = (num: number, jenis: JenisSoal) => {
+    if (kunciModalUjian?.id_kelas === 'ALL') {
+      if (!selectedKelasId) return;
+      setTempJenisKelas(prev => ({
+        ...prev,
+        [selectedKelasId]: {
+          ...(prev[selectedKelasId] || {}),
+          [num]: jenis
+        }
+      }));
+    } else {
+      setTempJenis(prev => ({ ...prev, [num]: jenis }));
+    }
+
+    // When switching from PG Kompleks back to single PG, keep only the first selected option
+    if (jenis === 'PG') {
+      const currentOpts = parseAnswerOptions(getActiveKunci(num));
+      if (currentOpts.length > 1) {
+        setActiveKunci(num, currentOpts[0]);
+      }
+    }
+  };
+
+  const toggleActiveComplexKunci = (num: number, opt: string) => {
+    const nextVal = toggleComplexOption(getActiveKunci(num), opt);
+    setActiveKunci(num, nextVal);
+  };
+
+  const setActiveSingleKunci = (num: number, opt: string) => {
+    const current = getActiveKunci(num);
+    setActiveKunci(num, current === opt ? '' : opt);
   };
 
   const getActiveBobot = (num: number) => {
@@ -337,13 +392,15 @@ export function GenericView({ menu }: { menu: string }) {
       if (kunciModalUjian.id_kelas === 'ALL') {
         updates.kunci_jawaban_kelas = tempKunciKelas;
         updates.bobot_jawaban_kelas = tempBobotKelas;
+        updates.jenis_soal_kelas = tempJenisKelas;
       } else {
         updates.kunci_jawaban = tempKunci;
         updates.bobot_jawaban = tempBobot;
+        updates.jenis_soal = tempJenis;
       }
       
       await updateDoc(ref, updates);
-      toast('Kunci jawaban berhasil disimpan', 'success');
+      toast('Kunci jawaban, jenis soal & bobot berhasil disimpan', 'success');
       setKunciModalUjian(null);
     } catch(err: any) {
       toast('Gagal menyimpan kunci: ' + err.message, 'error');
@@ -645,7 +702,9 @@ export function GenericView({ menu }: { menu: string }) {
             <p className="text-sm text-slate-500 mt-0.5">
               {menu === 'input_cp'
                 ? 'Kelola tujuan pembelajaran yang dicapai pada sistem'
-                : `Kelola data ${title.toLowerCase()} pada sistem`}
+                : menu === 'data_cp'
+                  ? 'Kelola data TP pada sistem'
+                  : `Kelola data ${title.toLowerCase()} pada sistem`}
             </p>
           </div>
         </div>
@@ -775,6 +834,36 @@ export function GenericView({ menu }: { menu: string }) {
         </div>
       </div>
 
+      {menu === 'monitor' && !loading && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3.5 flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Sedang Mengerjakan</span>
+            <span className="text-xl font-bold font-mono text-amber-600">
+              {filteredData.filter(r => !isCheatingStatus(r) && String(r.status || '').toLowerCase().includes('mengerjakan')).length}
+            </span>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3.5 flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Selesai Normal</span>
+            <span className="text-xl font-bold font-mono text-emerald-600">
+              {filteredData.filter(r => !isCheatingStatus(r) && String(r.status || '').toLowerCase() === 'selesai').length}
+            </span>
+          </div>
+          <div className={`rounded-2xl px-5 py-3.5 flex items-center justify-between border ${
+            filteredData.some(r => isCheatingStatus(r))
+              ? 'bg-rose-50 border-rose-300 text-rose-700'
+              : 'bg-white border-slate-200 text-slate-500'
+          }`}>
+            <span className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+              <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+              Terindikasi Curang
+            </span>
+            <span className="text-xl font-bold font-mono text-rose-600">
+              {filteredData.filter(r => isCheatingStatus(r)).length}
+            </span>
+          </div>
+        </div>
+      )}
+
       <div className="flex-1 bg-white border border-slate-200 rounded-[2rem] overflow-hidden flex flex-col relative w-full">
         {loading ? (
           <div className="flex-1 flex items-center justify-center text-slate-500">Memuat data...</div>
@@ -797,7 +886,7 @@ export function GenericView({ menu }: { menu: string }) {
                         ? 'NILAI AKHIR'
                         : c === 'nilai_kkm'
                           ? 'NILAI KKTP'
-                          : c === 'capaian_pembelajaran' && menu === 'input_cp'
+                          : c === 'capaian_pembelajaran' && (menu === 'input_cp' || menu === 'data_cp')
                             ? 'TUJUAN PEMBELAJARAN'
                             : c.replace(/_/g, ' ')}
                     </th>
@@ -808,13 +897,15 @@ export function GenericView({ menu }: { menu: string }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1e293b]">
-                {filteredData.map((row, i) => (
+                {filteredData.map((row, i) => {
+                  const rowIsCheating = isCheatingStatus(row);
+                  return (
                   <motion.tr 
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: i * 0.05 }}
                     key={row.id || i} 
-                    className="hover:bg-slate-100/30 transition-colors group"
+                    className={`${rowIsCheating ? 'bg-rose-50/50 hover:bg-rose-50' : 'hover:bg-slate-100/30'} transition-colors group`}
                   >
                     {schema.map((c) => (
                       <td key={c} className="px-6 py-4">
@@ -851,35 +942,77 @@ export function GenericView({ menu }: { menu: string }) {
                                  );
                              }) : <span className="text-slate-400 italic font-medium text-xs">Belum diatur</span>}
                           </div>
+                        ) : c === 'pelanggaran' ? (
+                          (() => {
+                            const count = Number(row.pelanggaran) || 0;
+                            const alasan = row.alasan_pelanggaran ? String(row.alasan_pelanggaran) : '';
+                            return (
+                              <div className="flex flex-col gap-1">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 w-fit px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border font-mono ${
+                                    rowIsCheating
+                                      ? 'bg-rose-100 text-rose-700 border-rose-300'
+                                      : count > 0
+                                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  }`}
+                                >
+                                  {rowIsCheating
+                                    ? `${count}x Pelanggaran (Melebihi Batas)`
+                                    : count > 0
+                                      ? `${count} / ${MAX_VIOLATION_WARNINGS} Peringatan`
+                                      : `0 / ${MAX_VIOLATION_WARNINGS} Aman`}
+                                </span>
+                                {alasan && (
+                                  <span className="text-[11px] text-slate-500 truncate max-w-[220px]" title={alasan}>
+                                    {alasan}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()
                         ) : c === 'status' || c.includes('status') ? (
-                          <span 
-                            onClick={async () => {
-                              if (menu === 'ujian' && c === 'status') {
-                                try {
-                                  const newStatus = String(row[c]).toLowerCase() === 'aktif' ? 'Non-Aktif' : 'Aktif';
-                                  const ref = doc(db, getColName(), row.id);
-                                  await updateDoc(ref, { status: newStatus });
-                                  if (user) {
-                                    api.call('add_activity_log', {
-                                      id_user: user.id || user.username,
-                                      nama_user: user.nama || user.username,
-                                      role: user.role,
-                                      aktivitas: `Mengubah status ujian ${row.judul || row.id} menjadi ${newStatus}`
-                                    });
+                          (() => {
+                            const valLower = String(row[c] || '').toLowerCase();
+                            const isRowStatusCheating = c === 'status' && rowIsCheating;
+                            const labelText = isRowStatusCheating ? 'Terindikasi Curang' : String(row[c] ?? '-');
+                            return (
+                              <span 
+                                onClick={async () => {
+                                  if (menu === 'ujian' && c === 'status') {
+                                    try {
+                                      const newStatus = valLower === 'aktif' ? 'Non-Aktif' : 'Aktif';
+                                      const ref = doc(db, getColName(), row.id);
+                                      await updateDoc(ref, { status: newStatus });
+                                      if (user) {
+                                        api.call('add_activity_log', {
+                                          id_user: user.id || user.username,
+                                          nama_user: user.nama || user.username,
+                                          role: user.role,
+                                          aktivitas: `Mengubah status ujian ${row.judul || row.id} menjadi ${newStatus}`
+                                        });
+                                      }
+                                      toast(`Status diubah menjadi ${newStatus}`, 'success');
+                                    } catch (err: any) {
+                                      toast('Gagal mengubah status: ' + err.message, 'error');
+                                    }
                                   }
-                                  toast(`Status diubah menjadi ${newStatus}`, 'success');
-                                } catch (err: any) {
-                                  toast('Gagal mengubah status: ' + err.message, 'error');
-                                }
-                              }
-                            }}
-                            className={`px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider ${menu === 'ujian' && c === 'status' ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''} ${
-                            String(row[c]).toLowerCase() === 'aktif' || String(row[c]).toLowerCase() === 'selesai' || String(row[c]).toLowerCase() === 'sudah dikoreksi' ? 'bg-green-500/10 text-green-500 border border-green-500/20' :
-                            String(row[c]).toLowerCase() === 'mengerjakan' ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20' :
-                            'bg-slate-100 text-slate-500 border border-slate-200'
-                          }`}>
-                            {String(row[c])}
-                          </span>
+                                }}
+                                title={isRowStatusCheating && row.alasan_pelanggaran ? String(row.alasan_pelanggaran) : undefined}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider ${menu === 'ujian' && c === 'status' ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''} ${
+                                  isRowStatusCheating
+                                    ? 'bg-rose-100 text-rose-700 border border-rose-300'
+                                    : valLower === 'aktif' || valLower === 'selesai' || valLower === 'sudah dikoreksi'
+                                      ? 'bg-green-500/10 text-green-600 border border-green-500/20'
+                                      : valLower.includes('mengerjakan')
+                                        ? 'bg-amber-500/10 text-amber-600 border border-amber-500/20'
+                                        : 'bg-slate-100 text-slate-500 border border-slate-200'
+                                }`}>
+                                {isRowStatusCheating && <ShieldAlert className="w-3.5 h-3.5 shrink-0" />}
+                                {labelText}
+                              </span>
+                            );
+                          })()
                         ) : c === 'terjawab' && row.total_soal ? (
                           <div className="flex flex-col gap-1.5 w-32">
                             <div className="flex justify-between text-[10px] font-bold text-slate-500">
@@ -1026,7 +1159,8 @@ export function GenericView({ menu }: { menu: string }) {
                       </td>
                     )}
                   </motion.tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1072,13 +1206,38 @@ export function GenericView({ menu }: { menu: string }) {
       </div>
 
       {kunciModalUjian && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div className="bg-white border border-slate-200 rounded-3xl p-6 w-full max-w-2xl shadow-2xl relative flex flex-col max-h-[90vh]">
-            <h3 className="text-xl font-bold text-slate-900 mb-2">Set Kunci Jawaban & Bobot</h3>
-            <p className="text-sm text-slate-500 mb-4">Ujian: <span className="font-semibold text-slate-800">{kunciModalUjian.judul}</span></p>
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60">
+          <div className="bg-white border border-slate-200 rounded-3xl p-6 w-full max-w-4xl shadow-2xl relative flex flex-col max-h-[90vh]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 className="text-xl font-bold text-slate-900">Set Kunci Jawaban, Jenis Soal & Bobot</h3>
+                <p className="text-sm text-slate-500 mt-0.5">
+                  Ujian: <span className="font-semibold text-slate-800">{kunciModalUjian.judul}</span>
+                </p>
+              </div>
+              {(() => {
+                const total = Number(kunciModalUjian.jml_soal) || 0;
+                let pgCount = 0;
+                let pgkCount = 0;
+                for (let n = 1; n <= total; n++) {
+                  if (getActiveJenis(n) === 'PG_KOMPLEKS') pgkCount++;
+                  else pgCount++;
+                }
+                return (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-xl">
+                      PG: {pgCount}
+                    </span>
+                    <span className="text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-3 py-1.5 rounded-xl">
+                      PG Kompleks: {pgkCount}
+                    </span>
+                  </div>
+                );
+              })()}
+            </div>
             
             {kunciModalUjian.id_kelas === 'ALL' && (
-              <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl mb-6">
+              <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl mb-4">
                 <label className="block text-xs font-bold text-violet-600 uppercase tracking-wider mb-2">
                   Pilih Kelas untuk Kunci Jawaban
                 </label>
@@ -1103,7 +1262,7 @@ export function GenericView({ menu }: { menu: string }) {
                         ))}
                       </select>
                       <span className="text-[10px] text-slate-500 italic leading-snug">
-                        Kunci jawaban dan bobot akan disimpan khusus untuk kelas {kelasList.find(k => k.id === selectedKelasId)?.nama || selectedKelasId} yang Anda pilih.
+                        Jenis soal, kunci jawaban, dan bobot akan disimpan khusus untuk kelas {kelasList.find(k => k.id === selectedKelasId)?.nama || selectedKelasId} yang Anda pilih.
                       </span>
                     </div>
                   );
@@ -1117,58 +1276,158 @@ export function GenericView({ menu }: { menu: string }) {
                   Silakan isi link soal kelas terlebih dahulu di detail ujian agar kelas tersebut dapat dikonfigurasi kunci jawabannya.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
-                  {Array.from({ length: Number(kunciModalUjian.jml_soal) || 0 }).map((_, i) => (
-                    <div key={i} className="flex flex-col bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80 focus-within:border-violet-500 focus-within:ring-2 focus-within:ring-violet-500/10 smooth-transition">
-                      <div className="flex justify-between items-center mb-2">
-                        <span className="text-xs font-bold text-slate-800">No {i + 1}</span>
-                        <span className="text-[10px] text-slate-400 font-medium">Opsional</span>
-                      </div>
-                      <div className="flex gap-2.5">
-                        <div className="flex-1">
-                          <label className="text-[10px] uppercase font-bold text-slate-500 tracking-wider block mb-1">Kunci</label>
-                          <select
-                            className="bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none w-full cursor-pointer focus:border-violet-500 hover:bg-slate-50 transition-colors"
-                            value={getActiveKunci(i + 1)}
-                            onChange={(e) => setActiveKunci(i + 1, e.target.value)}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {Array.from({ length: Number(kunciModalUjian.jml_soal) || 0 }).map((_, i) => {
+                    const num = i + 1;
+                    const jenis = getActiveJenis(num);
+                    const isComplex = jenis === 'PG_KOMPLEKS';
+                    const opsiList = Number(kunciModalUjian.jml_opsi) === 5 ? ['A', 'B', 'C', 'D', 'E'] : ['A', 'B', 'C', 'D'];
+                    const selectedOpts = parseAnswerOptions(getActiveKunci(num));
+
+                    return (
+                      <div
+                        key={num}
+                        className={`flex flex-col p-3.5 rounded-2xl border smooth-transition ${
+                          isComplex
+                            ? 'bg-indigo-50/40 border-indigo-200 focus-within:border-indigo-500'
+                            : 'bg-slate-50 border-slate-200/80 focus-within:border-violet-500'
+                        }`}
+                      >
+                        <div className="flex justify-between items-center gap-2 mb-2.5">
+                          <span className="text-xs font-bold text-slate-800">No {num}</span>
+                          <div
+                            className="inline-flex bg-white border border-slate-200 rounded-lg p-0.5 shrink-0"
+                            role="group"
+                            aria-label={`Jenis soal nomor ${num}`}
                           >
-                            <option value="">-</option>
-                            {(kunciModalUjian.jml_opsi === 4 ? ['A','B','C','D'] : ['A','B','C','D','E']).map(o => (
-                              <option key={o} value={o}>{o}</option>
-                            ))}
-                          </select>
+                            <button
+                              type="button"
+                              aria-pressed={!isComplex}
+                              onClick={() => setActiveJenis(num, 'PG')}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-colors cursor-pointer ${
+                                !isComplex
+                                  ? 'bg-violet-600 text-white shadow-xs'
+                                  : 'text-slate-500 hover:text-slate-800'
+                              }`}
+                            >
+                              PG
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={isComplex}
+                              onClick={() => setActiveJenis(num, 'PG_KOMPLEKS')}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-colors cursor-pointer ${
+                                isComplex
+                                  ? 'bg-indigo-600 text-white shadow-xs'
+                                  : 'text-slate-500 hover:text-slate-800'
+                              }`}
+                            >
+                              PG Kompleks
+                            </button>
+                          </div>
                         </div>
-                        <div className="w-20">
-                          <label className="text-[10px] uppercase font-bold text-slate-500 tracking-wider block mb-1">Bobot</label>
+
+                        <div className="mb-2.5">
+                          <div className="flex items-center justify-between mb-1.5">
+                            <label className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
+                              {isComplex ? 'Kunci (>1 Jawaban)' : 'Kunci (1 Jawaban)'}
+                            </label>
+                            <span
+                              className={`text-[10px] font-bold ${
+                                isComplex
+                                  ? selectedOpts.length >= 2
+                                    ? 'text-indigo-700'
+                                    : 'text-amber-600'
+                                  : 'text-violet-700'
+                              }`}
+                            >
+                              {selectedOpts.length > 0 ? selectedOpts.join(', ') : '-'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {opsiList.map(o => {
+                              const isSelected = selectedOpts.includes(o);
+                              if (isComplex) {
+                                return (
+                                  <button
+                                    key={o}
+                                    type="button"
+                                    aria-pressed={isSelected}
+                                    aria-label={`No ${num} Opsi ${o}`}
+                                    onClick={() => toggleActiveComplexKunci(num, o)}
+                                    className={`h-8 min-w-[34px] px-2 rounded-lg border text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                      isSelected
+                                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                        : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-400'
+                                    }`}
+                                  >
+                                    {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                                    <span>{o}</span>
+                                  </button>
+                                );
+                              }
+                              return (
+                                <button
+                                  key={o}
+                                  type="button"
+                                  aria-pressed={isSelected}
+                                  aria-label={`No ${num} Opsi ${o}`}
+                                  onClick={() => setActiveSingleKunci(num, o)}
+                                  className={`w-8 h-8 rounded-full border text-xs font-bold flex items-center justify-center transition-all cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                                      : 'bg-white text-slate-600 border-slate-200 hover:border-violet-400'
+                                  }`}
+                                >
+                                  {o}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {isComplex && selectedOpts.length < 2 && (
+                            <p className="text-[10px] text-amber-600 font-medium mt-1">
+                              Pilih lebih dari 1 opsi jawaban benar
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 mt-auto">
+                          <label className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
+                            Bobot
+                          </label>
                           <input
                             type="number"
                             placeholder="1"
                             min="1"
-                            className="bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 outline-none w-full focus:border-violet-500"
-                            value={getActiveBobot(i + 1)}
-                            onChange={(e) => setActiveBobot(i + 1, e.target.value)}
+                            aria-label={`Bobot soal nomor ${num}`}
+                            className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-800 outline-none w-20 text-center focus:border-violet-500"
+                            value={getActiveBobot(num)}
+                            onChange={(e) => setActiveBobot(num, e.target.value)}
                           />
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
 
             <div className="flex justify-end gap-3 shrink-0 pt-4 border-t border-slate-100">
               <button 
+                type="button"
                 onClick={() => setKunciModalUjian(null)} 
                 className="px-6 py-3 bg-slate-100 text-slate-700 font-semibold rounded-full hover:bg-slate-200 btn-touch"
               >
                 Batal
               </button>
               <button 
+                type="button"
                 onClick={handleSaveKunci}
                 disabled={kunciModalUjian.id_kelas === 'ALL' && !selectedKelasId}
                 className="px-6 py-3 bg-violet-600 text-white font-semibold rounded-full hover:bg-violet-700 btn-touch shadow-[0_4px_15px_rgba(139,92,246,0.3)] flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Kunci & Bobot Tersimpan
+                Simpan Kunci & Bobot
               </button>
             </div>
           </div>

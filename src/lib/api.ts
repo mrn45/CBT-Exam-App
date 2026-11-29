@@ -1,6 +1,7 @@
 import { User, Ujian, Settings, Soal, DashboardStats } from '../types';
 import { db, auth } from './firebase';
 import { collection, doc, deleteDoc, getDocs, getDoc, setDoc, updateDoc, writeBatch, query, where, onSnapshot, orderBy } from 'firebase/firestore';
+import { gradeObjectiveAnswers, JenisSoal } from './questionTypes';
 
 const dPDF = 'data:application/pdf;base64,JVBERi0xLjcKCjEgMCBvYmogICUgZW50cnkgcG9pbnQKPDwKICAvVHlwZSAvQ2F0YWxvZwogIC9QYWdlcyAyIDAgUgo+PgplbmRvYmoKCjIgMCBvYmoKPDwKICAvVHlwZSAvUGFnZXMKICAvTWVkaWFCb3ggWyAwIDAgMjAwIDIwMCBdCiAgL0NvdW50IDEKICAvS2lkcyBbIDMgMCBSIF0KPj4KZW5kb2JqCgozIDAgb2JqCjw8CiAgL1R5cGUgL1BhZ2UKICAvUGFyZW50IDIgMCBSCiAgL1Jlc291cmNlcyA8PAogICAgL0ZvbnQgPDwKICAgICAgL0YxIDQgMCBSCgogICAgPj4KICA+PgogIC9Db250ZW50cyA1IDAgUgo+PgplbmRvYmoKCjQgMCBvYmoKPDwKICAvVHlwZSAvRm9udAogIC9TdWJ0eXBlIC9UeXBlMQogIC9CYXNlRm9udCAvVGltZXMtUm9tYW4KPj4KZW5kb2JqCgo1IDAgb2JqICAlIHBhZ2UgY29udGVudAo8PAogIC9MZW5ndGggNDQKPj4Kc3RyZWFtCkJUCjcwIDUwIFRECi9GMSAxMiBUZgooSGVsbG8sIHdvcmxkISkgVGoKRVQKZW5kc3RyZWFtCmVuZG9iagoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDEwIDAwMDAwIG4gCjAwMDAwMDAwNjggMDAwMDAgbiAKMDAwMDAwMDE2NyAwMDAwMCBuIAowMDAwMDAwMjk2IDAwMDAwIG4gCjAwMDAwMDAzODQgMDAwMDAgbiAKdHJhaWxlcgo8PAogIC9TaXplIDYKICAvUk9PVCAxIDAgUgo+PgpzdGFydHhyZWYKNDc5CiUlRU9GCg==';
 const pastTimeStr = new Date(Date.now() - 3600000).toISOString().slice(0, 16);
@@ -352,17 +353,33 @@ class FirestoreAPI {
         const stNilai = await this.getCol('nilai');
         const stProg = await this.getCol('progres');
         
-        const exams = stUj.filter((u:any) => u.status === 'Aktif' && (u.id_kelas === 'ALL' || u.id_kelas === payload.id_kelas)).map((u:any) => ({
-          ...u,
-          durasi: Number(u.durasi_menit) || Number(u.durasi) || 0,
-          min_kumpul: Number(u.min_kumpul) || 0,
-          jml_soal: Number(u.jml_soal) || 0,
-          jml_essay: Number(u.jml_essay) || 0,
-          jml_opsi: Number(u.jml_opsi) || 4,
-          nama_mapel: stMapel.find((m:any) => m.id === u.id_mapel)?.nama || '-',
-          status_pengerjaan: stNilai.find((n:any) => n.id_ujian === u.id && n.id_siswa === payload.id_siswa) ? 'Selesai' 
-            : (stProg.find((pr:any) => pr.id_ujian === u.id && pr.id_siswa === payload.id_siswa && pr.status === 'Sedang Mengerjakan') ? 'Mengerjakan' : 'Belum Mulai')
-        }));
+        const exams = stUj.filter((u:any) => u.status === 'Aktif' && (u.id_kelas === 'ALL' || u.id_kelas === payload.id_kelas)).map((u:any) => {
+          const matchedNilai = stNilai.find((n:any) => n.id_ujian === u.id && n.id_siswa === payload.id_siswa);
+          const matchedProg = stProg.find((pr:any) => pr.id_ujian === u.id && pr.id_siswa === payload.id_siswa);
+          let statusPengerjaan: 'Selesai' | 'Mengerjakan' | 'Belum Mulai' | 'Terindikasi Curang' = 'Belum Mulai';
+          if (matchedNilai) {
+            statusPengerjaan = (matchedNilai.terindikasi_curang || String(matchedNilai.status || '').toLowerCase().includes('curang'))
+              ? 'Terindikasi Curang'
+              : 'Selesai';
+          } else if (matchedProg) {
+            if (matchedProg.terindikasi_curang || String(matchedProg.status || '').toLowerCase().includes('curang')) {
+              statusPengerjaan = 'Terindikasi Curang';
+            } else if (matchedProg.status === 'Sedang Mengerjakan') {
+              statusPengerjaan = 'Mengerjakan';
+            }
+          }
+          return {
+            ...u,
+            durasi: Number(u.durasi_menit) || Number(u.durasi) || 0,
+            min_kumpul: Number(u.min_kumpul) || 0,
+            jml_soal: Number(u.jml_soal) || 0,
+            jml_essay: Number(u.jml_essay) || 0,
+            jml_opsi: Number(u.jml_opsi) || 4,
+            nama_mapel: stMapel.find((m:any) => m.id === u.id_mapel)?.nama || '-',
+            status_pengerjaan: statusPengerjaan,
+            pelanggaran: Number(matchedProg?.pelanggaran ?? matchedNilai?.pelanggaran) || 0
+          };
+        });
         return { success: true, data: exams };
       
       case 'mulai_ujian':
@@ -389,14 +406,38 @@ class FirestoreAPI {
         };
         
         let existingJawaban = {};
+        let existingPelanggaran = 0;
         if (chkProg.empty) {
           const total_soal = mappedUjian.jml_soal + mappedUjian.jml_essay;
-          await setDoc(doc(collection(db, 'progres')), { id_ujian: payload.id_ujian, id_siswa: payload.id_siswa, status: 'Sedang Mengerjakan', terjawab: 0, total_soal, jawaban_sementara: {} });
+          await setDoc(doc(collection(db, 'progres')), {
+            id_ujian: payload.id_ujian,
+            id_siswa: payload.id_siswa,
+            status: 'Sedang Mengerjakan',
+            terjawab: 0,
+            total_soal,
+            jawaban_sementara: {},
+            pelanggaran: 0,
+            terindikasi_curang: false,
+            alasan_pelanggaran: ''
+          });
         } else {
-          existingJawaban = chkProg.docs[0].data().jawaban_sementara || {};
+          const progData = chkProg.docs[0].data();
+          if (progData.terindikasi_curang || String(progData.status || '').toLowerCase().includes('curang')) {
+            return { success: false, message: 'Ujian Anda telah dihentikan karena terindikasi curang!' };
+          }
+          existingJawaban = progData.jawaban_sementara || {};
+          existingPelanggaran = Number(progData.pelanggaran) || 0;
         }
         
-        return { success: true, data: { ujian: {id: targetU2.id, ...mappedUjian}, soal: qData, jawaban_sementara: existingJawaban } };
+        return {
+          success: true,
+          data: {
+            ujian: { id: targetU2.id, ...mappedUjian },
+            soal: qData,
+            jawaban_sementara: existingJawaban,
+            pelanggaran: existingPelanggaran
+          }
+        };
 
       case 'update_terjawab':
         const pq = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
@@ -404,6 +445,23 @@ class FirestoreAPI {
           await updateDoc(doc(db, 'progres', pq.docs[0].id), { terjawab: payload.terjawab });
         }
         return { success: true };
+
+      case 'record_violation': {
+        const vQ = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
+        const violationUpdates: Record<string, any> = {
+          pelanggaran: Number(payload.pelanggaran) || 0,
+          alasan_pelanggaran: String(payload.alasan_pelanggaran || ''),
+          last_violation_at: Date.now()
+        };
+        if (payload.terindikasi_curang) {
+          violationUpdates.status = 'Terindikasi Curang';
+          violationUpdates.terindikasi_curang = true;
+        }
+        if (!vQ.empty) {
+          await updateDoc(doc(db, 'progres', vQ.docs[0].id), violationUpdates);
+        }
+        return { success: true };
+      }
 
       case 'force_submit_peserta':
         const fsQ = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
@@ -441,50 +499,61 @@ class FirestoreAPI {
         return { success: true, force_submit: false };
 
       case 'submit_ujian':
+        const existingNilaiQ = await getDocs(query(collection(db, 'nilai'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
+        const isCheating = Boolean(payload.terindikasi_curang);
+        const pelanggaranCount = Number(payload.pelanggaran) || 0;
+        const alasanPelanggaran = String(payload.alasan_pelanggaran || '');
+        const finalStatus = isCheating ? 'Terindikasi Curang' : 'Selesai';
+
+        if (!existingNilaiQ.empty) {
+          if (isCheating) {
+            await updateDoc(doc(db, 'nilai', existingNilaiQ.docs[0].id), {
+              status: 'Terindikasi Curang',
+              terindikasi_curang: true,
+              pelanggaran: pelanggaranCount,
+              alasan_pelanggaran: alasanPelanggaran
+            });
+          }
+          const pExisting = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
+          if (!pExisting.empty) {
+            await updateDoc(doc(db, 'progres', pExisting.docs[0].id), {
+              status: finalStatus,
+              terindikasi_curang: isCheating,
+              pelanggaran: pelanggaranCount,
+              alasan_pelanggaran: alasanPelanggaran
+            });
+          }
+          return { success: true, message: 'Lembar Jawaban Berhasil Terkirim!' };
+        }
+
         const ujianDoc = await getDoc(doc(db, 'ujian', payload.id_ujian));
         let kunciJawaban: Record<string, string> = {};
         let bobotJawaban: Record<string, number> = {};
+        let jenisSoalMap: Record<string, JenisSoal> = {};
         let jml_soal_pg = 0;
         
         if (ujianDoc.exists()) {
-          kunciJawaban = ujianDoc.data().kunci_jawaban || {};
-          bobotJawaban = ujianDoc.data().bobot_jawaban || {};
-          jml_soal_pg = Number(ujianDoc.data().jml_soal) || 0;
+          const uData = ujianDoc.data();
+          const kelasId = payload.id_kelas;
+          if (uData.id_kelas === 'ALL' && kelasId && uData.kunci_jawaban_kelas?.[kelasId]) {
+            kunciJawaban = uData.kunci_jawaban_kelas[kelasId] || {};
+            bobotJawaban = uData.bobot_jawaban_kelas?.[kelasId] || {};
+            jenisSoalMap = uData.jenis_soal_kelas?.[kelasId] || {};
+          } else {
+            kunciJawaban = uData.kunci_jawaban || {};
+            bobotJawaban = uData.bobot_jawaban || {};
+            jenisSoalMap = uData.jenis_soal || {};
+          }
+          jml_soal_pg = Number(uData.jml_soal) || 0;
         }
         
-        const hasCustomWeights = Object.keys(bobotJawaban).length > 0;
-        let totalWeight = 0;
-        if (hasCustomWeights) {
-          for (let i = 1; i <= jml_soal_pg; i++) {
-            const w = Number(bobotJawaban[i]) || 1;
-            totalWeight += w;
-          }
-        }
-
-        let bn = 0;
-        let earnedWeight = 0;
-        for (let idS in payload.jawaban) {
-          if (!idS.startsWith('essay_')) {
-            const noMatch = idS.match(/\d+/);
-            if (noMatch) {
-              const no = parseInt(noMatch[0], 10);
-              const isCorrect = kunciJawaban[no] && payload.jawaban[idS] === kunciJawaban[no];
-              if (isCorrect) {
-                bn++;
-                if (hasCustomWeights) {
-                  earnedWeight += Number(bobotJawaban[no]) || 1;
-                }
-              }
-            }
-          }
-        }
-        
-        let score = 0;
-        if (hasCustomWeights) {
-          score = Math.round((totalWeight > 0) ? (earnedWeight / totalWeight) * 100 : 0);
-        } else {
-          score = Math.round((jml_soal_pg > 0) ? (bn / jml_soal_pg) * 100 : 0);
-        }
+        const { benarPg: bn, score } = gradeObjectiveAnswers({
+          jawaban: payload.jawaban || {},
+          kunciJawaban,
+          bobotJawaban,
+          jenisSoalMap,
+          jmlSoal: jml_soal_pg
+        });
         
         await setDoc(doc(collection(db, 'nilai')), {
           id_ujian: payload.id_ujian,
@@ -493,7 +562,10 @@ class FirestoreAPI {
           nilai_asli: score,
           benar_pg: bn,
           nilai_katrol: 0,
-          status: 'Selesai',
+          status: finalStatus,
+          terindikasi_curang: isCheating,
+          pelanggaran: pelanggaranCount,
+          alasan_pelanggaran: alasanPelanggaran,
           jawaban_essay: JSON.stringify(payload.jawaban),
           status_koreksi: payload.jml_essay > 0 ? 'Belum Dikoreksi' : 'Tidak Ada Essay',
           createdAt: Date.now()
@@ -501,9 +573,14 @@ class FirestoreAPI {
         
         const pR = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
         if (!pR.empty) {
-          await updateDoc(doc(db, 'progres', pR.docs[0].id), { status: 'Selesai' });
+          await updateDoc(doc(db, 'progres', pR.docs[0].id), {
+            status: finalStatus,
+            terindikasi_curang: isCheating,
+            pelanggaran: pelanggaranCount,
+            alasan_pelanggaran: alasanPelanggaran
+          });
         }
-        return { success: true, message: 'Lembar Jawaban Berhasil Terkirim!' };
+        return { success: true, message: isCheating ? 'Ujian dihentikan otomatis: Terindikasi Curang!' : 'Lembar Jawaban Berhasil Terkirim!' };
 
       case 'get_kelas': return { success: true, data: await this.getCol('kelas') };
       case 'get_mapel': return { success: true, data: await this.getCol('mapel') };

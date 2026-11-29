@@ -38,13 +38,17 @@ export interface Ujian {
   nilai_kkm?: number;
   nama_kelas?: string;
   nama_mapel?: string;
-  status_pengerjaan?: 'Selesai' | 'Mengerjakan' | 'Belum Mulai';
+  status_pengerjaan?: 'Selesai' | 'Mengerjakan' | 'Belum Mulai' | 'Terindikasi Curang';
   jawaban_sementara?: Record<string, string>;
+  pelanggaran?: number;
+  alasan_pelanggaran?: string;
   link_soal_kelas?: Record<string, string>;
   kunci_jawaban?: Record<string, string>;
   bobot_jawaban?: Record<string, number>;
+  jenis_soal?: Record<string, 'PG' | 'PG_KOMPLEKS'>;
   kunci_jawaban_kelas?: Record<string, Record<string, string>>;
   bobot_jawaban_kelas?: Record<string, Record<string, number>>;
+  jenis_soal_kelas?: Record<string, Record<string, 'PG' | 'PG_KOMPLEKS'>>;
   materi_soal?: Record<string, string>;
   materi_soal_kelas?: Record<string, Record<string, string>>;
 }

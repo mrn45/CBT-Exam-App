@@ -46,7 +46,7 @@ export function Dashboard() {
     { id: 'data_mapel', icon: BookOpen, label: 'Mata Pelajaran' },
     { id: 'data_guru', icon: GraduationCap, label: 'Data Guru' },
     { id: 'data_siswa', icon: Users, label: 'Data Siswa' },
-    { id: 'data_cp', icon: Target, label: 'Data CP' },
+    { id: 'data_cp', icon: Target, label: 'Data TP' },
     { type: 'label', label: 'Manajemen Ujian' },
     { id: 'ujian', icon: FileText, label: 'Bank Ujian' },
     { id: 'monitor', icon: Radio, label: 'Live Monitor' },

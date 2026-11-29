@@ -196,3 +196,50 @@ test('falls back cleanly to benar_pg when kunci_jawaban is not yet configured', 
   assert.equal(report.materiStats[0].materi, 'Teks Eksposisi');
   assert.equal(report.materiStats[0].persentase, 80);
 });
+
+test('computes comprehension accurately for PG Kompleks questions with multiple answers', () => {
+  const report = computeComprehensionReport({
+    kelasList: [{ id: 'K1', nama: 'IX A' }],
+    mapelList: [{ id: 'M1', nama: 'Informatika' }],
+    siswaList: [
+      { id: 'S1', nama: 'Budi', id_kelas: 'K1' },
+      { id: 'S2', nama: 'Sari', id_kelas: 'K1' }
+    ],
+    ujianList: [
+      {
+        id: 'U1',
+        judul: 'Algoritma',
+        id_mapel: 'M1',
+        id_kelas: 'K1',
+        jml_soal: 2,
+        jml_opsi: 4,
+        jenis_soal: { '1': 'PG', '2': 'PG_KOMPLEKS' },
+        kunci_jawaban: { '1': 'A', '2': 'A,C' }
+      }
+    ],
+    nilaiList: [
+      {
+        id: 'N1',
+        id_ujian: 'U1',
+        id_siswa: 'S1',
+        jawaban_essay: JSON.stringify({ Soal1: 'A', Soal2: 'C,A' }) // both correct
+      },
+      {
+        id: 'N2',
+        id_ujian: 'U1',
+        id_siswa: 'S2',
+        jawaban_essay: JSON.stringify({ Soal1: 'A', Soal2: 'A' }) // Q2 incomplete -> wrong
+      }
+    ]
+  });
+
+  const q1 = report.questionStats.find(q => q.nomor === 1)!;
+  const q2 = report.questionStats.find(q => q.nomor === 2)!;
+  assert.equal(q1.persentase, 100);
+  assert.equal(q2.persentase, 50);
+  assert.equal(q2.kunci, 'A,C');
+  assert.equal(q2.distribusiOpsi.A, 2);
+  assert.equal(q2.distribusiOpsi.C, 1);
+  assert.equal(report.kelasStats[0].persentase, 75);
+});
+

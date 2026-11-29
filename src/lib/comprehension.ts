@@ -1,4 +1,11 @@
 import { MengajarAssignment } from '../types';
+import {
+  JenisSoal,
+  formatAnswerOptions,
+  getQuestionType,
+  isAnswerCorrect,
+  parseAnswerOptions
+} from './questionTypes';
 
 export interface KelasRecord {
   id: string;
@@ -30,6 +37,8 @@ export interface UjianRecord {
   nilai_kkm?: number | string;
   kunci_jawaban?: Record<string, string>;
   kunci_jawaban_kelas?: Record<string, Record<string, string>>;
+  jenis_soal?: Record<string, JenisSoal>;
+  jenis_soal_kelas?: Record<string, Record<string, JenisSoal>>;
   materi_soal?: Record<string, string>;
   materi_soal_kelas?: Record<string, Record<string, string>>;
 }
@@ -202,7 +211,7 @@ export function parseStudentAnswers(raw: unknown): Record<number, string> {
     const no = parseInt(match[0], 10);
     if (!Number.isFinite(no) || no <= 0) continue;
     if (val === undefined || val === null) continue;
-    const cleaned = String(val).trim().toUpperCase();
+    const cleaned = formatAnswerOptions(parseAnswerOptions(String(val)));
     if (cleaned !== '') {
       result[no] = cleaned;
     }
@@ -561,9 +570,10 @@ export function computeComprehensionReport(params: {
 
       for (let no = 1; no <= jmlSoal; no++) {
         const kunciRaw = kunciMap[String(no)];
-        const kunci = kunciRaw ? String(kunciRaw).trim().toUpperCase() : '';
+        const kunci = formatAnswerOptions(parseAnswerOptions(kunciRaw));
         if (!kunci) continue; // Only score PG questions that have an answer key configured
 
+        const jenisSoal = getQuestionType(ujian, no, idKelas);
         const materi = getQuestionMateri(ujian, no, idKelas);
         availableMateriSet.add(materi);
 
@@ -573,7 +583,7 @@ export function computeComprehensionReport(params: {
 
         matchedAnyQuestionForSubmission = true;
         const studentAns = answers[no] || '';
-        const isCorrect = studentAns !== '' && studentAns === kunci;
+        const isCorrect = isAnswerCorrect(studentAns, kunci, jenisSoal);
 
         // Question aggregation (include class scope if ALL exam uses per-class keys that differ)
         const qKey = `${ujian.id}__${no}__${materi}`;
@@ -603,10 +613,13 @@ export function computeComprehensionReport(params: {
         qAgg.totalSiswa += 1;
         if (isCorrect) qAgg.jumlahBenar += 1;
 
-        if (!studentAns) {
+        const selectedOpts = parseAnswerOptions(studentAns);
+        if (selectedOpts.length === 0) {
           qAgg.distribusiOpsi.kosong = (qAgg.distribusiOpsi.kosong || 0) + 1;
         } else {
-          qAgg.distribusiOpsi[studentAns] = (qAgg.distribusiOpsi[studentAns] || 0) + 1;
+          selectedOpts.forEach(opt => {
+            qAgg.distribusiOpsi[opt] = (qAgg.distribusiOpsi[opt] || 0) + 1;
+          });
         }
 
         let qKelas = qAgg.perKelas.get(idKelas);
