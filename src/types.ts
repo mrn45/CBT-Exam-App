@@ -1,4 +1,9 @@
-export type Role = 'Admin' | 'Pengawas' | 'Siswa';
+export type Role = 'Admin' | 'Pengawas' | 'Guru' | 'Siswa';
+
+export interface MengajarAssignment {
+  id_kelas: string;
+  id_mapel: string;
+}
 
 export interface User {
   id: string;
@@ -11,6 +16,7 @@ export interface User {
   id_mapel?: string;
   nama_kelas?: string;
   nama_mapel?: string;
+  mengajar?: MengajarAssignment[];
 }
 
 export interface Ujian {
@@ -19,8 +25,9 @@ export interface Ujian {
   id_kelas: string;
   judul: string;
   durasi: number;
+  durasi_menit?: number;
   target_nilai: number;
-  status: 'Aktif' | 'Nonaktif';
+  status: 'Aktif' | 'Nonaktif' | 'Tidak Aktif' | 'Non-Aktif';
   file_pdf: string;
   jml_soal: number;
   jml_opsi: number;
@@ -34,6 +41,12 @@ export interface Ujian {
   status_pengerjaan?: 'Selesai' | 'Mengerjakan' | 'Belum Mulai';
   jawaban_sementara?: Record<string, string>;
   link_soal_kelas?: Record<string, string>;
+  kunci_jawaban?: Record<string, string>;
+  bobot_jawaban?: Record<string, number>;
+  kunci_jawaban_kelas?: Record<string, Record<string, string>>;
+  bobot_jawaban_kelas?: Record<string, Record<string, number>>;
+  materi_soal?: Record<string, string>;
+  materi_soal_kelas?: Record<string, Record<string, string>>;
 }
 
 export interface Soal {

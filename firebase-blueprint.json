@@ -65,7 +65,11 @@
         "jml_opsi": { "type": "number" },
         "jml_essay": { "type": "number" },
         "waktu_mulai": { "type": "string" },
-        "min_kumpul": { "type": "number" }
+        "min_kumpul": { "type": "number" },
+        "kunci_jawaban": { "type": "object" },
+        "kunci_jawaban_kelas": { "type": "object" },
+        "materi_soal": { "type": "object" },
+        "materi_soal_kelas": { "type": "object" }
       },
       "required": ["judul", "id_mapel"]
     },

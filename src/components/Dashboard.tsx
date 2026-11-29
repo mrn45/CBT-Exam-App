@@ -3,7 +3,7 @@ import { useApp } from '../lib/context';
 import { 
   Layers, LogOut, Menu, X, LayoutDashboard, Users,
   GraduationCap, Target, FileText, PieChart, Settings,
-  Radio, PenTool, Scale, BookOpen, Activity
+  Radio, PenTool, Scale, BookOpen, Activity, BarChart3
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
@@ -14,6 +14,7 @@ import { GenericView } from './GenericView';
 import { SettingsView } from './SettingsView';
 import { ExamRoom } from './ExamRoom';
 import KatrolNilaiAsli from './KatrolNilaiAsli';
+import { PemahamanSiswa } from './PemahamanSiswa';
 import { Ujian } from '../types';
 
 export function Dashboard() {
@@ -61,6 +62,7 @@ export function Dashboard() {
     { id: 'input_cp', icon: Target, label: 'Input CP' },
     { id: 'monitor', icon: Radio, label: 'Live Monitor' },
     { id: 'koreksi', icon: PenTool, label: 'Koreksi Essay' },
+    { id: 'pemahaman_siswa', icon: BarChart3, label: 'Pemahaman Siswa' },
     { id: 'katrol_asli', icon: Scale, label: 'Penyesuaian Nilai' },
     { id: 'katrol', icon: Scale, label: 'Nilai Akhir' },
   ];
@@ -69,7 +71,8 @@ export function Dashboard() {
     { id: 'home', icon: LayoutDashboard, label: 'Beranda Ujian' },
   ];
 
-  const activeMenus = (user?.role === 'Admin' ? menusAdmin : user?.role === 'Pengawas' ? menusPengawas : menusSiswa).filter(m => {
+  const isTeacherRole = user?.role === 'Pengawas' || user?.role === 'Guru';
+  const activeMenus = (user?.role === 'Admin' ? menusAdmin : isTeacherRole ? menusPengawas : menusSiswa).filter(m => {
     if (m.id === 'katrol_asli' && settings?.fitur_katrol === false) return false;
     return true;
   });
@@ -81,6 +84,7 @@ export function Dashboard() {
       default:
         if (activeMenu === 'settings') return <div className="p-4 md:p-8 w-full flex justify-center"><SettingsView /></div>;
         if (activeMenu === 'katrol_asli') return <div className="p-4 md:p-8 w-full flex justify-center"><KatrolNilaiAsli /></div>;
+        if (activeMenu === 'pemahaman_siswa') return <div className="p-2 md:p-4 w-full flex justify-center"><PemahamanSiswa /></div>;
         return <div className="p-4 md:p-8 w-full flex justify-center"><GenericView menu={activeMenu} /></div>;
     }
   };
