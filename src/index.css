@@ -93,3 +93,47 @@
   0%, 100% { opacity: 1; box-shadow: 0 0 20px rgba(139,92,246,0.2); }
   50% { opacity: .5; box-shadow: 0 0 40px rgba(139,92,246,0.4); }
 }
+
+@media print {
+  html, body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .kartu-print-area {
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .kartu-print-area > * {
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .kartu-print-sheet {
+    page-break-after: always;
+    break-after: page;
+    page-break-inside: avoid;
+    break-inside: avoid;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  .kartu-print-area > *:last-child .kartu-print-sheet {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  .kartu-ujian-card {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+}
+

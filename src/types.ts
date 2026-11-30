@@ -85,3 +85,6 @@ export interface DashboardStats {
   siswa_mengerjakan: number;
   kelas_performance?: { name: string, average: number }[];
 }
+
+export type { KartuUjianSettings, PaperSize } from './lib/kartuUjian';
+

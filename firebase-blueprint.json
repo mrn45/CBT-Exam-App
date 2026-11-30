@@ -15,6 +15,26 @@
       },
       "required": ["appName"]
     },
+    "KartuUjianSetting": {
+      "title": "KartuUjianSetting",
+      "description": "Exam Card Layout & Signature Settings (stored at settings/kartu_ujian)",
+      "type": "object",
+      "properties": {
+        "header_kartu": { "type": "string" },
+        "kop_kartu": { "type": "string" },
+        "nama_sekolah": { "type": "string" },
+        "nama_ujian": { "type": "string" },
+        "jenis_ujian": { "type": "string" },
+        "tahun_pelajaran": { "type": "string" },
+        "ukuran_kertas": { "type": "string", "enum": ["A4", "F4"] },
+        "logo_kop": { "type": "string" },
+        "kota_tanggal": { "type": "string" },
+        "jabatan_ttd": { "type": "string" },
+        "nama_kepala_sekolah": { "type": "string" },
+        "nip_kepala_sekolah": { "type": "string" },
+        "ttd_kepala_sekolah": { "type": "string" }
+      }
+    },
     "User": {
       "title": "User",
       "description": "User Document",

@@ -155,6 +155,15 @@ class FirestoreAPI {
       case 'save_settings':
         await updateDoc(doc(db, 'settings', 'global'), payload);
         return { success: true, message: 'Settings saved' };
+
+      case 'get_kartu_settings': {
+        const kartuSnap = await getDoc(doc(db, 'settings', 'kartu_ujian'));
+        return { success: true, data: kartuSnap.exists() ? kartuSnap.data() : null };
+      }
+
+      case 'save_kartu_settings':
+        await setDoc(doc(db, 'settings', 'kartu_ujian'), payload, { merge: true });
+        return { success: true, message: 'Pengaturan kartu ujian disimpan' };
         
       case 'tambah_admin_baru':
         await setDoc(doc(collection(db, 'users')), { 
