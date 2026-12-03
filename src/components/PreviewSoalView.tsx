@@ -291,8 +291,8 @@ export function PreviewSoalView() {
               <span className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5 mr-1">
                 <GraduationCap className="w-4 h-4 text-violet-600" /> Pilih Kelas:
               </span>
-              {taughtClasses.length > 0 && taughtClasses.length <= 8 ? (
-                <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Pilih Kelas Cepat">
+              {taughtClasses.length > 0 ? (
+                <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Pilih Kelas">
                   {taughtClasses.map(k => {
                     const isSelected = selectedKelasId === k.id;
                     return (
@@ -312,24 +312,12 @@ export function PreviewSoalView() {
                     );
                   })}
                 </div>
-              ) : null}
+              ) : (
+                <span className="text-xs font-semibold text-slate-500">Semua Kelas</span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              {/* Dropdown Pilih Kelas (always available for accessibility & large class lists) */}
-              <select
-                aria-label="Pilih Kelas"
-                value={selectedKelasId}
-                onChange={e => setSelectedKelasId(e.target.value)}
-                className="bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-800 outline-none focus:border-violet-500 cursor-pointer"
-              >
-                {taughtClasses.length === 0 && <option value="">Semua Kelas</option>}
-                {taughtClasses.map(k => (
-                  <option key={k.id} value={k.id}>
-                    Kelas {k.nama || k.id}
-                  </option>
-                ))}
-              </select>
 
               {/* Mapel Filter (if teacher teaches > 1 subject) */}
               {taughtMapel.length > 1 && (
