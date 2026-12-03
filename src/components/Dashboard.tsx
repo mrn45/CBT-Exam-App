@@ -3,7 +3,7 @@ import { useApp } from '../lib/context';
 import { 
   Layers, LogOut, Menu, X, LayoutDashboard, Users,
   GraduationCap, Target, FileText, PieChart, Settings,
-  Radio, PenTool, Scale, BookOpen, Activity, BarChart3, CreditCard
+  Radio, PenTool, Scale, BookOpen, Activity, BarChart3, CreditCard, FileSearch
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
@@ -16,6 +16,7 @@ import { ExamRoom } from './ExamRoom';
 import KatrolNilaiAsli from './KatrolNilaiAsli';
 import { PemahamanSiswa } from './PemahamanSiswa';
 import { KartuUjianView } from './KartuUjianView';
+import { PreviewSoalView } from './PreviewSoalView';
 import { Ujian } from '../types';
 
 export function Dashboard() {
@@ -62,6 +63,7 @@ export function Dashboard() {
     { id: 'home', icon: LayoutDashboard, label: 'Dashboard Pengawas' },
     { type: 'label', label: 'Aktivitas Ujian' },
     { id: 'input_cp', icon: Target, label: 'Input Tujuan Pembelajaran' },
+    { id: 'preview_soal', icon: FileSearch, label: 'Preview Soal' },
     { id: 'monitor', icon: Radio, label: 'Live Monitor' },
     { id: 'koreksi', icon: PenTool, label: 'Koreksi Essay' },
     { id: 'pemahaman_siswa', icon: BarChart3, label: 'Pemahaman Siswa' },
@@ -88,6 +90,7 @@ export function Dashboard() {
         if (activeMenu === 'katrol_asli') return <div className="p-4 md:p-8 w-full flex justify-center"><KatrolNilaiAsli /></div>;
         if (activeMenu === 'pemahaman_siswa') return <div className="p-2 md:p-4 w-full flex justify-center"><PemahamanSiswa /></div>;
         if (activeMenu === 'kartu_ujian') return <div className="p-2 md:p-4 print:p-0 w-full flex justify-center"><KartuUjianView /></div>;
+        if (activeMenu === 'preview_soal') return <div className="p-2 md:p-4 w-full flex justify-center"><PreviewSoalView /></div>;
         return <div className="p-4 md:p-8 w-full flex justify-center"><GenericView menu={activeMenu} /></div>;
     }
   };

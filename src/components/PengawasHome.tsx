@@ -1,5 +1,5 @@
 import { useApp } from '../lib/context';
-import { Target, Radio, PenTool, Scale, BarChart3 } from 'lucide-react';
+import { Target, Radio, PenTool, Scale, BarChart3, FileSearch } from 'lucide-react';
 import { motion } from 'motion/react';
 
 export function PengawasHome({ onNavigate }: { onNavigate: (path: string) => void }) {
@@ -7,6 +7,7 @@ export function PengawasHome({ onNavigate }: { onNavigate: (path: string) => voi
 
   const shortcuts = [
     { id: 'input_cp', label: 'Input Tujuan Pembelajaran', icon: Target, desc: 'Input Tujuan Pembelajaran yang dicapai untuk ujian', color: 'text-blue-600', bg: 'bg-blue-50', hover: 'hover:border-blue-300 hover:shadow-blue-200/50' },
+    { id: 'preview_soal', label: 'Preview Soal', icon: FileSearch, desc: 'Lihat pratinjau soal materi yang diajarkan per kelas', color: 'text-indigo-600', bg: 'bg-indigo-50', hover: 'hover:border-indigo-300 hover:shadow-indigo-200/50' },
     { id: 'monitor', label: 'Live Monitor', icon: Radio, desc: 'Pantau progres ujian siswa secara real-time', color: 'text-rose-600', bg: 'bg-rose-50', hover: 'hover:border-rose-300 hover:shadow-rose-200/50' },
     { id: 'koreksi', label: 'Koreksi Essay', icon: PenTool, desc: 'Periksa dan nilai jawaban essay siswa', color: 'text-amber-600', bg: 'bg-amber-50', hover: 'hover:border-amber-300 hover:shadow-amber-200/50' },
     { id: 'pemahaman_siswa', label: 'Pemahaman Siswa', icon: BarChart3, desc: 'Persentase pemahaman soal per kelas dan per materi', color: 'text-violet-600', bg: 'bg-violet-50', hover: 'hover:border-violet-300 hover:shadow-violet-200/50' },
