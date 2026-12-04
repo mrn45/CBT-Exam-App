@@ -18,6 +18,11 @@ import {
   toggleComplexOption
 } from '../lib/questionTypes';
 import {
+  resolveExamDurations,
+  resolveExamStartTime,
+  computeExamTimerState
+} from '../lib/examTimer';
+import {
   FileText,
   Send,
   AlertTriangle,
@@ -26,7 +31,8 @@ import {
   ShieldAlert,
   ShieldCheck,
   Maximize2,
-  Check
+  Check,
+  Clock
 } from 'lucide-react';
 import localforage from 'localforage';
 
@@ -50,7 +56,38 @@ interface SecurityWarningState {
 export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => void }) {
   const { user } = useApp();
   const studentId = user?.id_siswa || user?.id;
-  const [timeLeft, setTimeLeft] = useState(exam.durasi * 60);
+  const { durasiMenit, minKumpulMenit } = resolveExamDurations(exam);
+  const startStorageKey = exam?.id && studentId ? `exam_started_at_${exam.id}_${studentId}` : '';
+
+  const [startedAt] = useState<number>(() => {
+    let cached: string | null = null;
+    try {
+      if (startStorageKey) cached = localStorage.getItem(startStorageKey);
+    } catch {
+      // Ignore storage access restrictions
+    }
+    const resolved = resolveExamStartTime({
+      progresStartedAt: exam.started_at,
+      cachedStartedAt: cached,
+      now: Date.now()
+    });
+    try {
+      if (startStorageKey) localStorage.setItem(startStorageKey, String(resolved));
+    } catch {
+      // Ignore storage write restrictions
+    }
+    return resolved;
+  });
+
+  const [timerState, setTimerState] = useState(() =>
+    computeExamTimerState({
+      startedAt,
+      now: Date.now(),
+      durasiMenit,
+      minKumpulMenit
+    })
+  );
+  const timeLeft = timerState.timeLeftSec;
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [answersHydrated, setAnswersHydrated] = useState(false);
   const answersRef = useRef<Record<string, string>>({});
@@ -124,6 +161,9 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
 
       if (res.success) {
         localforage.removeItem(`exam_${exam.id}_${studentId}`);
+        try {
+          if (startStorageKey) localStorage.removeItem(startStorageKey);
+        } catch {}
         if (isCheating && user) {
           api.call('add_activity_log', {
             id_user: studentId || user.username,
@@ -141,8 +181,13 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
         setSubmitting(false);
       }
     },
-    [exam.id, exam.jml_essay, exam.judul, user, studentId, onComplete, exitFullscreenSafe]
+    [exam.id, exam.jml_essay, exam.judul, user, studentId, startStorageKey, onComplete, exitFullscreenSafe]
   );
+
+  const forceSubmitRef = useRef(forceSubmit);
+  useEffect(() => {
+    forceSubmitRef.current = forceSubmit;
+  }, [forceSubmit]);
 
   // Derive questions based strictly on exam structure info
   const pgQuestions = Array.from({ length: exam.jml_soal }, (_, i) => ({
@@ -173,11 +218,12 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
             terjawab: answeredCount,
             total_soal: totalQuestions,
             jawaban: answers,
-            pelanggaran: violationCountRef.current
+            pelanggaran: violationCountRef.current,
+            started_at: startedAt
           })
           .then(res => {
             if (res && res.force_submit) {
-              forceSubmit('Ujian Anda telah dihentikan paksa oleh Pengawas.');
+              forceSubmitRef.current('Ujian Anda telah dihentikan paksa oleh Pengawas.');
               return;
             }
             if (res && res.success) {
@@ -193,7 +239,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       }, 1000);
       return () => clearTimeout(handler);
     }
-  }, [answeredCount, answers, answersHydrated, totalQuestions, exam?.id, studentId, forceSubmit]);
+  }, [answeredCount, answers, answersHydrated, totalQuestions, exam?.id, studentId, startedAt]);
 
   // Poll for proctor force-submit periodically and auto-heal missing progress records
   useEffect(() => {
@@ -211,17 +257,18 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
           terjawab: currentAnsweredCount,
           total_soal: totalQuestions,
           jawaban: currentAnswers,
-          pelanggaran: violationCountRef.current
+          pelanggaran: violationCountRef.current,
+          started_at: startedAt
         })
         .then(res => {
           if (res?.force_submit) {
-            forceSubmit('Ujian Anda telah dihentikan paksa oleh Pengawas.');
+            forceSubmitRef.current('Ujian Anda telah dihentikan paksa oleh Pengawas.');
           }
         })
         .catch(() => {});
     }, 15000);
     return () => clearInterval(poll);
-  }, [exam?.id, studentId, answersHydrated, totalQuestions, forceSubmit]);
+  }, [exam?.id, studentId, answersHydrated, totalQuestions, startedAt]);
 
   // Load cached answers merged with server ones
   useEffect(() => {
@@ -248,20 +295,43 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
     }
   }, [exam?.id, studentId]);
 
-  // Exam countdown timer
+  // Synchronized wall-clock countdown for both remaining exam time & minimum submit time
   useEffect(() => {
-    const timer = setInterval(() => {
-      setTimeLeft(prev => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          forceSubmit();
-          return 0;
-        }
-        return prev - 1;
+    const syncClock = () => {
+      const next = computeExamTimerState({
+        startedAt,
+        now: Date.now(),
+        durasiMenit,
+        minKumpulMenit
       });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [forceSubmit]);
+
+      setTimerState(prev =>
+        prev.elapsedSec === next.elapsedSec &&
+        prev.timeLeftSec === next.timeLeftSec &&
+        prev.minSubmitRemainingSec === next.minSubmitRemainingSec
+          ? prev
+          : next
+      );
+
+      if (next.isTimeUp && !isSubmittingRef.current) {
+        forceSubmitRef.current();
+      }
+    };
+
+    syncClock();
+    const timer = setInterval(syncClock, 250);
+    const handleWakeSync = () => {
+      if (!document.hidden) syncClock();
+    };
+    document.addEventListener('visibilitychange', handleWakeSync);
+    window.addEventListener('focus', syncClock);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleWakeSync);
+      window.removeEventListener('focus', syncClock);
+    };
+  }, [startedAt, durasiMenit, minKumpulMenit]);
 
   // Attempt entering fullscreen on exam mount
   useEffect(() => {
@@ -384,13 +454,14 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
             terindikasi_curang: evalResult.shouldForceSubmit,
             terjawab: currentAnsweredCount,
             total_soal: totalQuestions,
-            jawaban: currentAnswers
+            jawaban: currentAnswers,
+            started_at: startedAt
           })
           .catch(() => {});
       }
 
       if (evalResult.shouldForceSubmit) {
-        forceSubmit(
+        forceSubmitRef.current(
           `Ujian dihentikan paksa! Anda melanggar aturan keamanan lebih dari ${MAX_VIOLATION_WARNINGS} kali dan tercatat sebagai Terindikasi Curang.`,
           {
             terindikasiCurang: true,
@@ -629,7 +700,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       document.removeEventListener('paste', handleClipboard);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [exam.id, exam.judul, user, studentId, totalQuestions, forceSubmit]);
+  }, [exam.id, exam.judul, user, studentId, totalQuestions, startedAt]);
 
   const handleAnswer = (id: string, val: string) => {
     setAnswers(prev => {
@@ -657,12 +728,16 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
   };
 
   const handleSubmit = async () => {
-    const timeUsed = exam.durasi * 60 - timeLeft;
-    const minTime = (Number(exam.min_kumpul) || 0) * 60;
+    const liveTimer = computeExamTimerState({
+      startedAt,
+      now: Date.now(),
+      durasiMenit,
+      minKumpulMenit
+    });
 
-    if (timeUsed < minTime) {
+    if (!liveTimer.canSubmit) {
       toast(
-        `Belum mencapai batas minimal waktu kumpul (${formatTime(minTime - timeUsed)} lagi)`,
+        `Belum mencapai batas minimal waktu kumpul (${formatTime(liveTimer.minSubmitRemainingSec)} lagi)`,
         'warning'
       );
       return;
@@ -696,6 +771,9 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
     });
     if (res.success) {
       localforage.removeItem(`exam_${exam.id}_${studentId}`);
+      try {
+        if (startStorageKey) localStorage.removeItem(startStorageKey);
+      } catch {}
       exitFullscreenSafe();
       toast('Lembar jawaban berhasil dikumpulkan', 'success');
       onComplete();
@@ -807,6 +885,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
               </div>
             </div>
             <div
+              data-testid="exam-countdown"
               className={`px-3 sm:px-4 py-1 sm:py-1.5 rounded-xl font-mono text-base sm:text-lg font-bold border ${
                 timeLeft < 300
                   ? 'bg-red-500/20 text-red-500 border-red-500/50 animate-pulse'
@@ -834,12 +913,22 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
 
           <button
             type="button"
+            data-testid="exam-submit-button"
             onClick={handleSubmit}
             disabled={submitting}
-            className="w-full bg-violet-600 text-white font-medium py-2 sm:py-3 rounded-xl flex justify-center items-center gap-2 hover:bg-violet-700 btn-touch text-sm sm:text-base transition-colors"
+            className={`w-full font-medium py-2 sm:py-3 rounded-xl flex justify-center items-center gap-2 btn-touch text-sm sm:text-base transition-colors ${
+              timerState.canSubmit
+                ? 'bg-violet-600 text-white hover:bg-violet-700'
+                : 'bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200/80'
+            }`}
           >
             {submitting ? (
               'Memproses...'
+            ) : !timerState.canSubmit ? (
+              <span data-testid="min-submit-countdown" className="flex items-center gap-2 font-semibold">
+                <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                Boleh Kumpul dalam <span className="font-mono text-amber-700">{formatTime(timerState.minSubmitRemainingSec)}</span>
+              </span>
             ) : (
               <>
                 <Send className="w-4 h-4" /> Kumpulkan Jawaban

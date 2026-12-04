@@ -44,7 +44,8 @@ export function StudentHome({ onStartExam }: { onStartExam: (exam: Ujian) => voi
       const examWithAnswers = {
         ...startRes.data.ujian,
         jawaban_sementara: startRes.data.jawaban_sementara,
-        pelanggaran: startRes.data.pelanggaran || 0
+        pelanggaran: startRes.data.pelanggaran || 0,
+        started_at: startRes.data.started_at
       };
       onStartExam(examWithAnswers);
     } else {

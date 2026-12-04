@@ -425,6 +425,7 @@ class FirestoreAPI {
         
         let existingJawaban = {};
         let existingPelanggaran = 0;
+        let startedAt = Date.now();
         if (chkProg.empty) {
           const total_soal = mappedUjian.jml_soal + mappedUjian.jml_essay;
           await setDoc(doc(db, 'progres', makeProgresDocId(uId, sId)), {
@@ -437,15 +438,23 @@ class FirestoreAPI {
             pelanggaran: 0,
             terindikasi_curang: false,
             alasan_pelanggaran: '',
-            updatedAt: Date.now()
+            started_at: startedAt,
+            updatedAt: startedAt
           }, { merge: true });
         } else {
-          const progData = chkProg.docs[0].data();
+          const progDoc = chkProg.docs[0];
+          const progData = progDoc.data();
           if (progData.terindikasi_curang || String(progData.status || '').toLowerCase().includes('curang')) {
             return { success: false, message: 'Ujian Anda telah dihentikan karena terindikasi curang!' };
           }
           existingJawaban = progData.jawaban_sementara || {};
           existingPelanggaran = Number(progData.pelanggaran) || 0;
+          if (typeof progData.started_at === 'number' && Number.isFinite(progData.started_at) && progData.started_at > 0) {
+            startedAt = progData.started_at;
+          } else {
+            // Backfill started_at on existing progres doc so reload/re-entry stays synced
+            await updateDoc(doc(db, 'progres', progDoc.id), { started_at: startedAt }).catch(() => {});
+          }
         }
         
         return {
@@ -454,7 +463,8 @@ class FirestoreAPI {
             ujian: { id: targetU2.id, ...mappedUjian },
             soal: qData,
             jawaban_sementara: existingJawaban,
-            pelanggaran: existingPelanggaran
+            pelanggaran: existingPelanggaran,
+            started_at: startedAt
           }
         };
       }
@@ -496,6 +506,7 @@ class FirestoreAPI {
             total_soal,
             jawaban_sementara: payload.jawaban || {},
             terindikasi_curang: Boolean(payload.terindikasi_curang),
+            started_at: Number(payload.started_at) || Date.now(),
             ...violationUpdates
           }, { merge: true });
         }
@@ -539,6 +550,7 @@ class FirestoreAPI {
               pelanggaran: Number(payload.pelanggaran) || 0,
               terindikasi_curang: false,
               alasan_pelanggaran: '',
+              started_at: Number(payload.started_at) || Date.now(),
               updatedAt: Date.now()
             }, { merge: true });
           }
@@ -561,6 +573,7 @@ class FirestoreAPI {
           if (payload.terjawab !== undefined) updates.terjawab = payload.terjawab;
           if (payload.jawaban !== undefined) updates.jawaban_sementara = payload.jawaban;
           if (!progData.total_soal && payload.total_soal) updates.total_soal = Number(payload.total_soal);
+          if (!progData.started_at && payload.started_at) updates.started_at = Number(payload.started_at);
           await updateDoc(doc(db, 'progres', progDoc.id), updates);
         } else {
           // Auto-heal: recreate missing progres record so student always appears in Live Monitor
@@ -577,6 +590,7 @@ class FirestoreAPI {
               pelanggaran: Number(payload.pelanggaran) || 0,
               terindikasi_curang: false,
               alasan_pelanggaran: '',
+              started_at: Number(payload.started_at) || Date.now(),
               updatedAt: Date.now()
             }, { merge: true });
           }

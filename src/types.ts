@@ -40,6 +40,7 @@ export interface Ujian {
   nama_mapel?: string;
   status_pengerjaan?: 'Selesai' | 'Mengerjakan' | 'Belum Mulai' | 'Terindikasi Curang';
   jawaban_sementara?: Record<string, string>;
+  started_at?: number;
   pelanggaran?: number;
   alasan_pelanggaran?: string;
   link_soal_kelas?: Record<string, string>;

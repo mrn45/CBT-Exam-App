@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useApp } from '../lib/context';
 import { 
   Layers, LogOut, Menu, X, LayoutDashboard, Users,
@@ -19,25 +19,34 @@ import { KartuUjianView } from './KartuUjianView';
 import { PreviewSoalView } from './PreviewSoalView';
 import { Ujian } from '../types';
 
-export function Dashboard() {
-  const { user, settings, logout } = useApp();
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [activeMenu, setActiveMenu] = useState('home');
-  const [currentTime, setCurrentTime] = useState(new Date());
-
-  // Exam specific state
-  const [activeExam, setActiveExam] = useState<Ujian | null>(null);
-
+function LiveClock() {
+  const [currentTime, setCurrentTime] = useState(() => new Date());
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
+  return (
+    <div className="text-sm font-medium text-slate-500 bg-white px-4 py-2 rounded-full border border-slate-200 flex items-center gap-3">
+      <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+      {currentTime.toLocaleTimeString('id-ID')}
+    </div>
+  );
+}
+
+export function Dashboard() {
+  const { user, settings, logout } = useApp();
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [activeMenu, setActiveMenu] = useState('home');
+
+  // Exam specific state
+  const [activeExam, setActiveExam] = useState<Ujian | null>(null);
+  const handleExamComplete = useCallback(() => setActiveExam(null), []);
 
   const toggleSidebar = () => setIsSidebarOpen(!isSidebarOpen);
   
   // Lock Dashboard UI when exam is active
   if (activeExam) {
-    return <ExamRoom exam={activeExam} onComplete={() => setActiveExam(null)} />;
+    return <ExamRoom exam={activeExam} onComplete={handleExamComplete} />;
   }
 
   // Menus configuration
@@ -199,10 +208,7 @@ export function Dashboard() {
             </h2>
           </div>
           
-          <div className="text-sm font-medium text-slate-500 bg-white px-4 py-2 rounded-full border border-slate-200 flex items-center gap-3">
-            <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-            {currentTime.toLocaleTimeString('id-ID')}
-          </div>
+          <LiveClock />
         </header>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 custom-scrollbar relative print:overflow-visible print:p-0">
