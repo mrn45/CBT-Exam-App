@@ -3,6 +3,11 @@ import { db, auth } from './firebase';
 import { collection, doc, deleteDoc, getDocs, getDoc, setDoc, updateDoc, writeBatch, query, where, onSnapshot, orderBy } from 'firebase/firestore';
 import { gradeObjectiveAnswers, JenisSoal } from './questionTypes';
 import { computeDashboardStats, makeProgresDocId, normalizeId } from './examMonitoring';
+import {
+  buildForceFinishPayloads,
+  isForceFinishedStatus,
+  STATUS_DIPAKSA_SELESAI
+} from './forceFinish';
 
 const dPDF = 'data:application/pdf;base64,JVBERi0xLjcKCjEgMCBvYmogICUgZW50cnkgcG9pbnQKPDwKICAvVHlwZSAvQ2F0YWxvZwogIC9QYWdlcyAyIDAgUgo+PgplbmRvYmoKCjIgMCBvYmoKPDwKICAvVHlwZSAvUGFnZXMKICAvTWVkaWFCb3ggWyAwIDAgMjAwIDIwMCBdCiAgL0NvdW50IDEKICAvS2lkcyBbIDMgMCBSIF0KPj4KZW5kb2JqCgozIDAgb2JqCjw8CiAgL1R5cGUgL1BhZ2UKICAvUGFyZW50IDIgMCBSCiAgL1Jlc291cmNlcyA8PAogICAgL0ZvbnQgPDwKICAgICAgL0YxIDQgMCBSCgogICAgPj4KICA+PgogIC9Db250ZW50cyA1IDAgUgo+PgplbmRvYmoKCjQgMCBvYmoKPDwKICAvVHlwZSAvRm9udAogIC9TdWJ0eXBlIC9UeXBlMQogIC9CYXNlRm9udCAvVGltZXMtUm9tYW4KPj4KZW5kb2JqCgo1IDAgb2JqICAlIHBhZ2UgY29udGVudAo8PAogIC9MZW5ndGggNDQKPj4Kc3RyZWFtCkJUCjcwIDUwIFRECi9GMSAxMiBUZgooSGVsbG8sIHdvcmxkISkgVGoKRVQKZW5kc3RyZWFtCmVuZG9iagoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDEwIDAwMDAwIG4gCjAwMDAwMDAwNjggMDAwMDAgbiAKMDAwMDAwMDE2NyAwMDAwMCBuIAowMDAwMDAwMjk2IDAwMDAwIG4gCjAwMDAwMDAzODQgMDAwMDAgbiAKdHJhaWxlcgo8PAogIC9TaXplIDYKICAvUk9PVCAxIDAgUgo+PgpzdGFydHhyZWYKNDc5CiUlRU9GCg==';
 const pastTimeStr = new Date(Date.now() - 3600000).toISOString().slice(0, 16);
@@ -368,14 +373,18 @@ class FirestoreAPI {
           const examId = normalizeId(u.id);
           const matchedNilai = stNilai.find((n:any) => normalizeId(n.id_ujian) === examId && normalizeId(n.id_siswa) === studentId);
           const matchedProg = stProg.find((pr:any) => normalizeId(pr.id_ujian) === examId && normalizeId(pr.id_siswa) === studentId);
-          let statusPengerjaan: 'Selesai' | 'Mengerjakan' | 'Belum Mulai' | 'Terindikasi Curang' = 'Belum Mulai';
+          let statusPengerjaan: 'Selesai' | 'Mengerjakan' | 'Belum Mulai' | 'Terindikasi Curang' | 'Dipaksa Selesai' = 'Belum Mulai';
           if (matchedNilai) {
             statusPengerjaan = (matchedNilai.terindikasi_curang || String(matchedNilai.status || '').toLowerCase().includes('curang'))
               ? 'Terindikasi Curang'
-              : 'Selesai';
+              : isForceFinishedStatus(matchedNilai)
+                ? STATUS_DIPAKSA_SELESAI
+                : 'Selesai';
           } else if (matchedProg) {
             if (matchedProg.terindikasi_curang || String(matchedProg.status || '').toLowerCase().includes('curang')) {
               statusPengerjaan = 'Terindikasi Curang';
+            } else if (isForceFinishedStatus(matchedProg) || matchedProg.force_submit) {
+              statusPengerjaan = STATUS_DIPAKSA_SELESAI;
             } else if (matchedProg.status === 'Sedang Mengerjakan') {
               statusPengerjaan = 'Mengerjakan';
             }
@@ -447,6 +456,9 @@ class FirestoreAPI {
           if (progData.terindikasi_curang || String(progData.status || '').toLowerCase().includes('curang')) {
             return { success: false, message: 'Ujian Anda telah dihentikan karena terindikasi curang!' };
           }
+          if (isForceFinishedStatus(progData) || progData.force_submit) {
+            return { success: false, message: 'Ujian Anda telah diselesaikan paksa oleh Pengawas!' };
+          }
           existingJawaban = progData.jawaban_sementara || {};
           existingPelanggaran = Number(progData.pelanggaran) || 0;
           if (typeof progData.started_at === 'number' && Number.isFinite(progData.started_at) && progData.started_at > 0) {
@@ -516,11 +528,79 @@ class FirestoreAPI {
       case 'force_submit_peserta': {
         const uId = normalizeId(payload.id_ujian);
         const sId = normalizeId(payload.id_siswa);
-        const fsQ = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
-        if (!fsQ.empty) {
-          await updateDoc(doc(db, 'progres', fsQ.docs[0].id), { force_submit: true });
+        if (!uId || !sId) {
+          return { success: false, message: 'ID ujian atau siswa tidak valid.' };
         }
-        return { success: true };
+
+        const [fsQ, existingNilaiQ, ujianDoc] = await Promise.all([
+          getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId))),
+          getDocs(query(collection(db, 'nilai'), where('id_ujian', '==', uId), where('id_siswa', '==', sId))),
+          getDoc(doc(db, 'ujian', uId))
+        ]);
+
+        // Resolve student's class ID for per-class answer keys (id_kelas === 'ALL')
+        let kelasId = normalizeId(payload.id_kelas);
+        if (!kelasId) {
+          const sDoc = await getDoc(doc(db, 'siswa', sId));
+          if (sDoc.exists()) {
+            kelasId = normalizeId(sDoc.data()?.id_kelas);
+          } else {
+            const allSiswa = await this.getCol('siswa');
+            const matchedSiswa = allSiswa.find(
+              (s: any) =>
+                normalizeId(s.id) === sId ||
+                normalizeId(s.username) === sId ||
+                normalizeId(s.nis) === sId
+            );
+            if (matchedSiswa) kelasId = normalizeId(matchedSiswa.id_kelas);
+          }
+        }
+
+        const progresDocsData = fsQ.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const existingNilaiDoc = !existingNilaiQ.empty ? existingNilaiQ.docs[0] : null;
+        const existingNilaiData = existingNilaiDoc ? existingNilaiDoc.data() : null;
+        const ujianData = ujianDoc.exists() ? ujianDoc.data() : null;
+
+        const forceResult = buildForceFinishPayloads({
+          idUjian: uId,
+          idSiswa: sId,
+          kelasId,
+          ujianData,
+          progresDocs: progresDocsData,
+          existingNilaiData,
+          now: Date.now()
+        });
+
+        // 1. Immediately save/update graded answers into `nilai` so they appear in Nilai Akhir & Rekap Nilai
+        if (existingNilaiDoc) {
+          await updateDoc(doc(db, 'nilai', existingNilaiDoc.id), forceResult.nilaiDocPayload);
+        } else {
+          await setDoc(doc(collection(db, 'nilai')), forceResult.nilaiDocPayload);
+        }
+
+        // 2. Immediately update all matching `progres` docs to status `Dipaksa Selesai`
+        if (!fsQ.empty) {
+          await Promise.all(
+            fsQ.docs.map((d) =>
+              updateDoc(doc(db, 'progres', d.id), forceResult.progresUpdatePayload)
+            )
+          );
+        } else {
+          await setDoc(
+            doc(db, 'progres', makeProgresDocId(uId, sId)),
+            forceResult.progresUpdatePayload,
+            { merge: true }
+          );
+        }
+
+        return {
+          success: true,
+          data: {
+            status: forceResult.finalStatus,
+            terjawab: forceResult.terjawab,
+            nilai_asli: forceResult.nilaiAsli
+          }
+        };
       }
 
       case 'check_progres_status': {
@@ -529,8 +609,11 @@ class FirestoreAPI {
         if (!uId || !sId) return { success: true, force_submit: false };
         const cpQ = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
         if (!cpQ.empty) {
-          const progData = cpQ.docs[0].data();
-          if (progData.force_submit) {
+          const isForced = cpQ.docs.some((d) => {
+            const pd = d.data();
+            return Boolean(pd.force_submit || isForceFinishedStatus(pd));
+          });
+          if (isForced) {
             return { success: true, force_submit: true };
           }
           return { success: true, force_submit: false };
@@ -553,6 +636,8 @@ class FirestoreAPI {
               started_at: Number(payload.started_at) || Date.now(),
               updatedAt: Date.now()
             }, { merge: true });
+          } else if (doneCheck.docs.some((d) => isForceFinishedStatus(d.data()))) {
+            return { success: true, force_submit: true };
           }
         }
         return { success: true, force_submit: false };
@@ -564,11 +649,15 @@ class FirestoreAPI {
         if (!uId || !sId) return { success: false, message: 'ID ujian/siswa tidak valid' };
         const cq = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
         if (!cq.empty) {
-          const progDoc = cq.docs[0];
-          const progData = progDoc.data();
-          if (progData.force_submit) {
+          const isForced = cq.docs.some((d) => {
+            const pd = d.data();
+            return Boolean(pd.force_submit || isForceFinishedStatus(pd));
+          });
+          if (isForced) {
             return { success: true, force_submit: true };
           }
+          const progDoc = cq.docs[0];
+          const progData = progDoc.data();
           const updates: any = { updatedAt: Date.now() };
           if (payload.terjawab !== undefined) updates.terjawab = payload.terjawab;
           if (payload.jawaban !== undefined) updates.jawaban_sementara = payload.jawaban;
@@ -593,6 +682,8 @@ class FirestoreAPI {
               started_at: Number(payload.started_at) || Date.now(),
               updatedAt: Date.now()
             }, { merge: true });
+          } else if (doneCheck.docs.some((d) => isForceFinishedStatus(d.data()))) {
+            return { success: true, force_submit: true };
           }
         }
         return { success: true, force_submit: false };
@@ -601,26 +692,80 @@ class FirestoreAPI {
       case 'submit_ujian': {
         const uId = normalizeId(payload.id_ujian);
         const sId = normalizeId(payload.id_siswa);
-        const existingNilaiQ = await getDocs(query(collection(db, 'nilai'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
+        const [existingNilaiQ, existingProgQ, ujianDoc] = await Promise.all([
+          getDocs(query(collection(db, 'nilai'), where('id_ujian', '==', uId), where('id_siswa', '==', sId))),
+          getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId))),
+          getDoc(doc(db, 'ujian', uId))
+        ]);
         const isCheating = Boolean(payload.terindikasi_curang);
+        const isForceSubmitted =
+          Boolean(payload.dipaksa_selesai) ||
+          existingNilaiQ.docs.some((d) => isForceFinishedStatus(d.data())) ||
+          existingProgQ.docs.some((d) => Boolean(d.data().force_submit || isForceFinishedStatus(d.data())));
         const pelanggaranCount = Number(payload.pelanggaran) || 0;
         const alasanPelanggaran = String(payload.alasan_pelanggaran || '');
+
+        // When proctor force-finished (or client is flushing last-second answers on force_submit),
+        // merge all answers cleanly, re-grade into `nilai`, and keep status `Dipaksa Selesai`.
+        if (isForceSubmitted && !isCheating) {
+          const existingNilaiDoc = !existingNilaiQ.empty ? existingNilaiQ.docs[0] : null;
+          const forceResult = buildForceFinishPayloads({
+            idUjian: uId,
+            idSiswa: sId,
+            kelasId: payload.id_kelas,
+            ujianData: ujianDoc.exists() ? ujianDoc.data() : null,
+            progresDocs: existingProgQ.docs.map((d) => ({ id: d.id, ...d.data() })),
+            existingNilaiData: existingNilaiDoc ? existingNilaiDoc.data() : null,
+            clientAnswers: payload.jawaban || {},
+            now: Date.now()
+          });
+
+          if (existingNilaiDoc) {
+            await updateDoc(doc(db, 'nilai', existingNilaiDoc.id), forceResult.nilaiDocPayload);
+          } else {
+            await setDoc(doc(collection(db, 'nilai')), forceResult.nilaiDocPayload);
+          }
+
+          if (!existingProgQ.empty) {
+            await Promise.all(
+              existingProgQ.docs.map((d) =>
+                updateDoc(doc(db, 'progres', d.id), forceResult.progresUpdatePayload)
+              )
+            );
+          } else {
+            await setDoc(
+              doc(db, 'progres', makeProgresDocId(uId, sId)),
+              forceResult.progresUpdatePayload,
+              { merge: true }
+            );
+          }
+
+          return {
+            success: true,
+            message: 'Ujian diselesaikan paksa oleh Pengawas. Seluruh jawaban tersimpan telah dikirim!'
+          };
+        }
+
         const finalStatus = isCheating ? 'Terindikasi Curang' : 'Selesai';
         const answeredCountOnSubmit = Object.values(payload.jawaban || {}).filter(
           (v: any) => typeof v === 'string' && v.trim() !== ''
         ).length;
 
         const upsertFinalProgres = async (totalSoalHint?: number) => {
-          const pExisting = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
-          if (!pExisting.empty) {
-            await updateDoc(doc(db, 'progres', pExisting.docs[0].id), {
-              status: finalStatus,
-              terjawab: answeredCountOnSubmit,
-              terindikasi_curang: isCheating,
-              pelanggaran: pelanggaranCount,
-              alasan_pelanggaran: alasanPelanggaran,
-              updatedAt: Date.now()
-            });
+          if (!existingProgQ.empty) {
+            await Promise.all(
+              existingProgQ.docs.map((d) =>
+                updateDoc(doc(db, 'progres', d.id), {
+                  status: finalStatus,
+                  terjawab: answeredCountOnSubmit,
+                  jawaban_sementara: payload.jawaban || {},
+                  terindikasi_curang: isCheating,
+                  pelanggaran: pelanggaranCount,
+                  alasan_pelanggaran: alasanPelanggaran,
+                  updatedAt: Date.now()
+                })
+              )
+            );
           } else {
             const total_soal = await this.resolveExamTotalSoal(uId, totalSoalHint);
             await setDoc(doc(db, 'progres', makeProgresDocId(uId, sId)), {
@@ -651,7 +796,6 @@ class FirestoreAPI {
           return { success: true, message: 'Lembar Jawaban Berhasil Terkirim!' };
         }
 
-        const ujianDoc = await getDoc(doc(db, 'ujian', uId));
         let kunciJawaban: Record<string, string> = {};
         let bobotJawaban: Record<string, number> = {};
         let jenisSoalMap: Record<string, JenisSoal> = {};

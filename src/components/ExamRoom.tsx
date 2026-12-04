@@ -136,7 +136,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
   const forceSubmit = useCallback(
     async (
       reason: string = 'Waktu habis, jawaban terkirim otomatis!',
-      options?: { terindikasiCurang?: boolean; pelanggaran?: number; alasanPelanggaran?: string }
+      options?: { terindikasiCurang?: boolean; dipaksaSelesai?: boolean; pelanggaran?: number; alasanPelanggaran?: string }
     ) => {
       if (isSubmittingRef.current) return;
       isSubmittingRef.current = true;
@@ -145,6 +145,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       setShowConfirm(false);
 
       const isCheating = Boolean(options?.terindikasiCurang);
+      const isDipaksaSelesai = Boolean(options?.dipaksaSelesai);
       const count = options?.pelanggaran ?? violationCountRef.current;
       const alasan = options?.alasanPelanggaran || (isCheating ? reason : '');
 
@@ -155,6 +156,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
         jawaban: answersRef.current,
         jml_essay: exam.jml_essay,
         terindikasi_curang: isCheating,
+        dipaksa_selesai: isDipaksaSelesai,
         pelanggaran: count,
         alasan_pelanggaran: alasan
       });
@@ -223,7 +225,10 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
           })
           .then(res => {
             if (res && res.force_submit) {
-              forceSubmitRef.current('Ujian Anda telah dihentikan paksa oleh Pengawas.');
+              forceSubmitRef.current(
+                'Ujian Anda telah diselesaikan paksa oleh Pengawas. Seluruh jawaban tersimpan telah dikirim.',
+                { dipaksaSelesai: true }
+              );
               return;
             }
             if (res && res.success) {
@@ -262,11 +267,14 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
         })
         .then(res => {
           if (res?.force_submit) {
-            forceSubmitRef.current('Ujian Anda telah dihentikan paksa oleh Pengawas.');
+            forceSubmitRef.current(
+              'Ujian Anda telah diselesaikan paksa oleh Pengawas. Seluruh jawaban tersimpan telah dikirim.',
+              { dipaksaSelesai: true }
+            );
           }
         })
         .catch(() => {});
-    }, 15000);
+    }, 10000);
     return () => clearInterval(poll);
   }, [exam?.id, studentId, answersHydrated, totalQuestions, startedAt]);
 

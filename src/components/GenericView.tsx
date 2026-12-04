@@ -9,6 +9,7 @@ import { db } from '../lib/firebase';
 import { deleteDoc, doc, updateDoc, collection, getDocs, query, where, setDoc } from 'firebase/firestore';
 import { isCheatingStatus, MAX_VIOLATION_WARNINGS } from '../lib/examSecurity';
 import { buildMonitorRows, computeMonitorAttendance, findStudentByAnyId, normalizeId } from '../lib/examMonitoring';
+import { isForceFinishedStatus } from '../lib/forceFinish';
 import { JenisSoal, parseAnswerOptions, toggleComplexOption } from '../lib/questionTypes';
 import * as XLSX from 'xlsx';
 
@@ -457,9 +458,28 @@ export function GenericView({ menu }: { menu: string }) {
          await refreshMonitorMeta();
          toast('Semua peserta berhasil direset', 'success');
       } else if (deleteTarget.type === 'selesai_paksa') {
-         const res = await api.call('force_submit_peserta', { id_ujian: deleteTarget.id_ujian, id_siswa: deleteTarget.id_siswa });
+         const matchedStudent = findStudentByAnyId(siswaList, deleteTarget.id_siswa);
+         const res = await api.call('force_submit_peserta', {
+           id_ujian: deleteTarget.id_ujian,
+           id_siswa: deleteTarget.id_siswa,
+           id_kelas: deleteTarget.id_kelas || matchedStudent?.id_kelas || ''
+         });
          if (!res.success) throw new Error(res.message);
-         toast('Ujian siswa berhasil dihentikan paksa', 'success');
+         if (user) {
+           const ujianTitle = ujianList.find(u => normalizeId(u.id) === normalizeId(deleteTarget.id_ujian))?.judul || deleteTarget.id_ujian;
+           api.call('add_activity_log', {
+             id_user: user.id || user.username,
+             nama_user: user.nama || user.username,
+             role: user.role,
+             aktivitas: `Menyelesaikan paksa ujian "${ujianTitle}" peserta ${matchedStudent?.nama || deleteTarget.id_siswa} (Dipaksa Selesai)`
+           });
+         }
+         await refreshMonitorMeta();
+         if (!realTimeRefresh) {
+           const fresh = await api.call('get_progres', {});
+           setData(fresh.data || []);
+         }
+         toast('Ujian peserta berhasil dipaksa selesai. Jawaban tersimpan telah dikirim ke Nilai Akhir.', 'success');
       } else if (menu === 'monitor') {
          if (deleteTarget.id && !String(deleteTarget.id).startsWith('nilai_')) {
            await deleteDoc(doc(db, 'progres', deleteTarget.id));
@@ -748,7 +768,7 @@ export function GenericView({ menu }: { menu: string }) {
               {deleteTarget.type === 'kosongkan_data' ? 'Konfirmasi Kosongkan Data' : (deleteTarget.type === 'reset_semua' ? 'Konfirmasi Reset Semua' : (deleteTarget.type === 'selesai_paksa' ? 'Selesai Paksa' : (menu === 'monitor' ? 'Konfirmasi Reset' : 'Konfirmasi Hapus')))}
             </h3>
             <p className="text-sm text-slate-500 mb-6">
-              {deleteTarget.type === 'kosongkan_data' ? 'Yakin ingin mengosongkan seluruh data pada tabel ini? Aksi ini tidak dapat dikembalikan.' : (deleteTarget.type === 'reset_semua' ? 'Yakin ingin mereset seluruh ujian siswa di tabel ini? Aksi ini tidak dapat dikembalikan.' : (deleteTarget.type === 'selesai_paksa' ? 'Yakin ingin menyelesaikan ujian peserta ini secara paksa?' : (menu === 'monitor' ? 'Yakin ingin mereset ujian siswa ini dari awal?' : 'Yakin ingin menghapus data ini?')))}
+              {deleteTarget.type === 'kosongkan_data' ? 'Yakin ingin mengosongkan seluruh data pada tabel ini? Aksi ini tidak dapat dikembalikan.' : (deleteTarget.type === 'reset_semua' ? 'Yakin ingin mereset seluruh ujian siswa di tabel ini? Aksi ini tidak dapat dikembalikan.' : (deleteTarget.type === 'selesai_paksa' ? 'Yakin ingin menyelesaikan paksa ujian peserta ini? Status akan langsung berubah menjadi Dipaksa Selesai dan seluruh jawaban tersimpan akan dikirim ke Nilai Akhir.' : (menu === 'monitor' ? 'Yakin ingin mereset ujian siswa ini dari awal?' : 'Yakin ingin menghapus data ini?')))}
             </p>
             <div className="flex gap-3">
               <button onClick={() => setDeleteTarget(null)} className="flex-1 bg-slate-100 py-3 rounded-full hover:bg-slate-200 font-semibold text-slate-700 btn-touch">Batal</button>
@@ -907,29 +927,39 @@ export function GenericView({ menu }: { menu: string }) {
 
       {menu === 'monitor' && !loading && (
         <div className="space-y-3">
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-            <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3.5 flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Sedang Mengerjakan</span>
-              <span className="text-xl font-bold font-mono text-amber-600">
-                {filteredData.filter(r => !isCheatingStatus(r) && String(r.status || '').toLowerCase().includes('mengerjakan')).length}
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="bg-white border border-slate-200 rounded-2xl px-3.5 py-3 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 leading-tight">Sedang Mengerjakan</span>
+              <span className="text-xl font-bold font-mono text-amber-600 shrink-0">
+                {filteredData.filter(r => !isCheatingStatus(r) && !isForceFinishedStatus(r) && String(r.status || '').toLowerCase().includes('mengerjakan')).length}
               </span>
             </div>
-            <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3.5 flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Selesai Normal</span>
-              <span className="text-xl font-bold font-mono text-emerald-600">
-                {filteredData.filter(r => !isCheatingStatus(r) && String(r.status || '').toLowerCase() === 'selesai').length}
+            <div className="bg-white border border-slate-200 rounded-2xl px-3.5 py-3 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 leading-tight">Selesai Normal</span>
+              <span className="text-xl font-bold font-mono text-emerald-600 shrink-0">
+                {filteredData.filter(r => !isCheatingStatus(r) && !isForceFinishedStatus(r) && String(r.status || '').toLowerCase() === 'selesai').length}
               </span>
             </div>
-            <div className={`rounded-2xl px-4 py-3.5 flex items-center justify-between border ${
+            <div className={`rounded-2xl px-3.5 py-3 flex items-center justify-between gap-2 border ${
+              filteredData.some(r => !isCheatingStatus(r) && isForceFinishedStatus(r))
+                ? 'bg-orange-50 border-orange-300 text-orange-800'
+                : 'bg-white border-slate-200 text-slate-500'
+            }`}>
+              <span className="text-[11px] font-bold uppercase tracking-wider leading-tight">Dipaksa Selesai</span>
+              <span className="text-xl font-bold font-mono text-orange-600 shrink-0">
+                {filteredData.filter(r => !isCheatingStatus(r) && isForceFinishedStatus(r)).length}
+              </span>
+            </div>
+            <div className={`rounded-2xl px-3.5 py-3 flex items-center justify-between gap-2 border ${
               filteredData.some(r => isCheatingStatus(r))
                 ? 'bg-rose-50 border-rose-300 text-rose-700'
                 : 'bg-white border-slate-200 text-slate-500'
             }`}>
-              <span className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 leading-tight">
                 <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
                 Terindikasi Curang
               </span>
-              <span className="text-xl font-bold font-mono text-rose-600">
+              <span className="text-xl font-bold font-mono text-rose-600 shrink-0">
                 {filteredData.filter(r => isCheatingStatus(r)).length}
               </span>
             </div>
@@ -1141,7 +1171,12 @@ export function GenericView({ menu }: { menu: string }) {
                           (() => {
                             const valLower = String(row[c] || '').toLowerCase();
                             const isRowStatusCheating = c === 'status' && rowIsCheating;
-                            const labelText = isRowStatusCheating ? 'Terindikasi Curang' : String(row[c] ?? '-');
+                            const isRowForceFinished = c === 'status' && !isRowStatusCheating && isForceFinishedStatus(row);
+                            const labelText = isRowStatusCheating
+                              ? 'Terindikasi Curang'
+                              : isRowForceFinished
+                                ? 'Dipaksa Selesai'
+                                : String(row[c] ?? '-');
                             return (
                               <span 
                                 onClick={async () => {
@@ -1168,11 +1203,13 @@ export function GenericView({ menu }: { menu: string }) {
                                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider ${menu === 'ujian' && c === 'status' ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''} ${
                                   isRowStatusCheating
                                     ? 'bg-rose-100 text-rose-700 border border-rose-300'
-                                    : valLower === 'aktif' || valLower === 'selesai' || valLower === 'sudah dikoreksi'
-                                      ? 'bg-green-500/10 text-green-600 border border-green-500/20'
-                                      : valLower.includes('mengerjakan')
-                                        ? 'bg-amber-500/10 text-amber-600 border border-amber-500/20'
-                                        : 'bg-slate-100 text-slate-500 border border-slate-200'
+                                    : isRowForceFinished
+                                      ? 'bg-orange-100 text-orange-700 border border-orange-300'
+                                      : valLower === 'aktif' || valLower === 'selesai' || valLower === 'sudah dikoreksi'
+                                        ? 'bg-green-500/10 text-green-600 border border-green-500/20'
+                                        : valLower.includes('mengerjakan')
+                                          ? 'bg-amber-500/10 text-amber-600 border border-amber-500/20'
+                                          : 'bg-slate-100 text-slate-500 border border-slate-200'
                                 }`}>
                                 {isRowStatusCheating && <ShieldAlert className="w-3.5 h-3.5 shrink-0" />}
                                 {labelText}
@@ -1314,8 +1351,21 @@ export function GenericView({ menu }: { menu: string }) {
                         
                         {menu === 'monitor' ? (
                           <div className="flex gap-2 justify-end">
-                            {row.status === 'Sedang Mengerjakan' && (
-                              <button onClick={() => setDeleteTarget({ type: 'selesai_paksa', id_ujian: row.id_ujian, id_siswa: row.id_siswa })} className="text-red-600 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-lg text-xs font-semibold btn-touch transition-colors">Selesai Paksa</button>
+                            {!rowIsCheating && !isForceFinishedStatus(row) && String(row.status || '').toLowerCase().includes('mengerjakan') && (
+                              <button
+                                onClick={() => {
+                                  const studentInfo = findStudentByAnyId(siswaList, row.id_siswa);
+                                  setDeleteTarget({
+                                    type: 'selesai_paksa',
+                                    id_ujian: row.id_ujian,
+                                    id_siswa: row.id_siswa,
+                                    id_kelas: studentInfo?.id_kelas || ''
+                                  });
+                                }}
+                                className="text-red-600 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-lg text-xs font-semibold btn-touch transition-colors"
+                              >
+                                Selesai Paksa
+                              </button>
                             )}
                             <button onClick={() => handleDelete(row)} className="text-orange-500 bg-orange-50 hover:bg-orange-100 px-3 py-1.5 rounded-lg text-xs font-semibold btn-touch transition-colors">Reset Peserta</button>
                           </div>

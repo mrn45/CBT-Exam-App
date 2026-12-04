@@ -126,3 +126,45 @@ test('computeMonitorAttendance separates Sudah Login (Belum Mulai) from Belum Lo
   assert.deepEqual(attendance.sudahLoginBelumMulai.map((s) => s.nama), ['Muhammad Silmi']);
   assert.deepEqual(attendance.belumLogin.map((s) => s.nama), ['Budi']);
 });
+
+test('Dipaksa Selesai counts as finished and reconciles stale Sedang Mengerjakan rows with nilai', () => {
+  const now = new Date('2026-12-04T09:30:00+07:00').getTime();
+  const rows = buildMonitorRows({
+    progresList: [
+      { id: 'p_stale', id_ujian: 'u1', id_siswa: 's1', status: 'Sedang Mengerjakan', terjawab: 18, total_soal: 40 },
+      { id: 'p_dup1', id_ujian: 'u1', id_siswa: 's2', status: 'Sedang Mengerjakan', terjawab: 12, total_soal: 40 },
+      { id: 'p_dup2', id_ujian: 'u1', id_siswa: 's2', status: 'Dipaksa Selesai', dipaksa_selesai: true, terjawab: 12, total_soal: 40 }
+    ],
+    nilaiList: [
+      { id: 'n1', id_ujian: 'u1', id_siswa: 's1', status: 'Dipaksa Selesai', dipaksa_selesai: true, nilai_asli: 65 }
+    ],
+    ujianList: [{ id: 'u1', jml_soal: 40, jml_essay: 0 }]
+  });
+
+  const s1 = rows.find((r) => r.id_siswa === 's1');
+  const s2 = rows.find((r) => r.id_siswa === 's2');
+  assert.equal(s1?.status, 'Dipaksa Selesai');
+  assert.equal(s1?.terjawab, 18);
+  assert.equal(s2?.status, 'Dipaksa Selesai');
+
+  const stats = computeDashboardStats({
+    guru: [],
+    siswa: [
+      { id: 's1', nama: 'Siswa 1', id_kelas: '1111' },
+      { id: 's2', nama: 'Siswa 2', id_kelas: '1111' }
+    ],
+    mapel: [],
+    kelas: [{ id: '1111', nama: 'VII' }],
+    ujian: [{ id: 'u1', id_kelas: 'ALL', status: 'Aktif' }],
+    nilai: [{ id: 'n1', id_ujian: 'u1', id_siswa: 's1', status: 'Dipaksa Selesai', dipaksa_selesai: true, nilai_asli: 65 }],
+    progres: [
+      { id: 'p_dup2', id_ujian: 'u1', id_siswa: 's2', status: 'Dipaksa Selesai', dipaksa_selesai: true, terjawab: 12, total_soal: 40 }
+    ],
+    logs: [],
+    now
+  });
+
+  assert.equal(stats.siswa_selesai, 2);
+  assert.equal(stats.siswa_mengerjakan, 0);
+});
+

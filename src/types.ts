@@ -38,7 +38,7 @@ export interface Ujian {
   nilai_kkm?: number;
   nama_kelas?: string;
   nama_mapel?: string;
-  status_pengerjaan?: 'Selesai' | 'Mengerjakan' | 'Belum Mulai' | 'Terindikasi Curang';
+  status_pengerjaan?: 'Selesai' | 'Mengerjakan' | 'Belum Mulai' | 'Terindikasi Curang' | 'Dipaksa Selesai';
   jawaban_sementara?: Record<string, string>;
   started_at?: number;
   pelanggaran?: number;

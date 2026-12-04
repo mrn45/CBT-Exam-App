@@ -32,6 +32,10 @@ export function StudentHome({ onStartExam }: { onStartExam: (exam: Ujian) => voi
       toast('Ujian sudah dikerjakan dan telah terkunci!', 'warning');
       return;
     }
+    if (exam.status_pengerjaan === 'Dipaksa Selesai') {
+      toast('Ujian Anda telah diselesaikan paksa oleh Pengawas dan seluruh jawaban tersimpan telah dikirim.', 'warning');
+      return;
+    }
     if (exam.status_pengerjaan === 'Terindikasi Curang') {
       toast('Ujian dihentikan karena terindikasi curang. Hubungi pengawas untuk informasi lebih lanjut.', 'error');
       return;
@@ -96,6 +100,7 @@ export function StudentHome({ onStartExam }: { onStartExam: (exam: Ujian) => voi
                      </span>
                      <span className={`text-[10px] font-bold uppercase border px-2.5 py-1 rounded-md tracking-wider ${
                         u.status_pengerjaan === 'Terindikasi Curang' ? 'bg-rose-500/15 text-rose-600 border-rose-500/30' :
+                        u.status_pengerjaan === 'Dipaksa Selesai' ? 'bg-orange-100 text-orange-700 border-orange-300' :
                         u.status_pengerjaan === 'Selesai' ? 'bg-green-500/10 text-green-500 border-green-500/20' :
                         u.status_pengerjaan === 'Mengerjakan' ? 'bg-amber-500/10 text-amber-500 border-amber-500/20' :
                         'bg-violet-500/10 text-violet-400 border-violet-500/20'
@@ -116,12 +121,14 @@ export function StudentHome({ onStartExam }: { onStartExam: (exam: Ujian) => voi
                   onClick={() => handleStartExam(u)}
                   className={`w-full font-medium py-4 rounded-xl flex items-center justify-center gap-2 btn-touch relative z-10 ${
                     u.status_pengerjaan === 'Terindikasi Curang' ? 'bg-rose-100 text-rose-700 border border-rose-200' :
+                    u.status_pengerjaan === 'Dipaksa Selesai' ? 'bg-orange-100 text-orange-700 border border-orange-200' :
                     u.status_pengerjaan === 'Selesai' ? 'bg-slate-200 text-slate-500 hover:bg-slate-100' :
                     u.status_pengerjaan === 'Mengerjakan' ? 'bg-amber-600 text-white shadow-[0_4px_15px_rgba(217,119,6,0.3)]' :
                     'bg-violet-600 text-white shadow-[0_4px_15px_rgba(139,92,246,0.3)]'
                   }`}
                 >
                   {u.status_pengerjaan === 'Terindikasi Curang' && <><Lock className="w-4 h-4 text-rose-500" /> Dihentikan (Terindikasi Curang)</>}
+                  {u.status_pengerjaan === 'Dipaksa Selesai' && <><Lock className="w-4 h-4 text-orange-600" /> Dipaksa Selesai (Terkunci)</>}
                   {u.status_pengerjaan === 'Selesai' && <><Lock className="w-4 h-4 text-slate-400" /> Ujian Terkunci</>}
                   {u.status_pengerjaan === 'Mengerjakan' && <><PlayCircle className="w-5 h-5" /> Lanjutkan Pengerjaan</>}
                   {u.status_pengerjaan === 'Belum Mulai' && <><PlayCircle className="w-5 h-5" /> Mulai Ujian</>}

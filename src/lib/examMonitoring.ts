@@ -31,6 +31,7 @@ export interface ProgresRecord {
   alasan_pelanggaran?: string;
   jawaban_sementara?: Record<string, string>;
   force_submit?: boolean;
+  dipaksa_selesai?: boolean;
   updatedAt?: number;
 }
 
@@ -41,6 +42,7 @@ export interface NilaiRecord {
   nilai_asli?: number;
   nilai_katrol?: number;
   status?: string;
+  dipaksa_selesai?: boolean;
   terindikasi_curang?: boolean;
   pelanggaran?: number;
   alasan_pelanggaran?: string;
@@ -177,7 +179,7 @@ export function computeDashboardStats(params: {
     if (!targetedSiswaIds.has(sid)) continue;
     anyExamActivitySet.add(sid);
     const statusLower = normalizeId(p.status).toLowerCase();
-    if (isCheatingStatus(p) || statusLower === 'selesai') {
+    if (isCheatingStatus(p) || statusLower === 'selesai' || statusLower === 'dipaksa selesai' || p.dipaksa_selesai) {
       selesaiSet.add(sid);
     } else if (statusLower.includes('mengerjakan') && !selesaiSet.has(sid)) {
       mengerjakanSet.add(sid);
@@ -264,8 +266,10 @@ export function computeDashboardStats(params: {
 
 function scoreProgresPriority(row: ProgresRecord): number {
   let score = 0;
+  const st = normalizeId(row.status).toLowerCase();
   if (isCheatingStatus(row)) score += 10000;
-  if (normalizeId(row.status).toLowerCase() === 'selesai') score += 5000;
+  if (st === 'dipaksa selesai' || row.dipaksa_selesai) score += 6000;
+  else if (st === 'selesai') score += 5000;
   score += (Number(row.terjawab) || 0) * 10;
   score += Number(row.pelanggaran) || 0;
   return score;
@@ -274,6 +278,7 @@ function scoreProgresPriority(row: ProgresRecord): number {
 /**
  * Deduplicates monitor rows per (id_ujian, id_siswa) so a student never appears twice
  * if both a legacy random-ID progress doc and a deterministic-ID progress doc exist,
+ * reconciles stale in-progress rows with finalized `nilai` records,
  * and synthesizes missing monitor rows for any student who already has a `nilai` record
  * without a corresponding `progres` doc.
  */
@@ -300,20 +305,38 @@ export function buildMonitorRows(params: {
     const sId = normalizeId(n.id_siswa);
     if (!uId || !sId) continue;
     const key = `${uId}::${sId}`;
-    if (!byKey.has(key)) {
+    const nilaiStatus = isCheatingStatus(n)
+      ? 'Terindikasi Curang'
+      : n.dipaksa_selesai || normalizeId(n.status).toLowerCase() === 'dipaksa selesai'
+        ? 'Dipaksa Selesai'
+        : n.status || 'Selesai';
+
+    const existing = byKey.get(key);
+    if (!existing) {
       const u = ujianList.find((x) => normalizeId(x.id) === uId);
       const totalSoal = u ? (Number(u.jml_soal) || 0) + (Number(u.jml_essay) || 0) : 0;
       byKey.set(key, {
         id: `nilai_${n.id || key}`,
         id_ujian: uId,
         id_siswa: sId,
-        status: isCheatingStatus(n) ? 'Terindikasi Curang' : n.status || 'Selesai',
+        status: nilaiStatus,
+        dipaksa_selesai: nilaiStatus === 'Dipaksa Selesai',
         terjawab: totalSoal,
         total_soal: totalSoal,
         pelanggaran: Number(n.pelanggaran) || 0,
         terindikasi_curang: Boolean(n.terindikasi_curang || isCheatingStatus(n)),
         alasan_pelanggaran: n.alasan_pelanggaran || ''
       });
+    } else {
+      const existingLower = normalizeId(existing.status).toLowerCase();
+      if (!isCheatingStatus(existing) && existingLower.includes('mengerjakan')) {
+        byKey.set(key, {
+          ...existing,
+          status: nilaiStatus,
+          dipaksa_selesai: Boolean(existing.dipaksa_selesai || nilaiStatus === 'Dipaksa Selesai'),
+          terindikasi_curang: Boolean(existing.terindikasi_curang || isCheatingStatus(n))
+        });
+      }
     }
   }
 
