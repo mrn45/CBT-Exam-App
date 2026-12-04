@@ -1,5 +1,9 @@
 export const MAX_VIOLATION_WARNINGS = 3;
 export const VIOLATION_COOLDOWN_MS = 1500;
+export const MOBILE_IDLE_SLEEP_MS = 12_000;
+export const MOBILE_SLEEP_MIN_DURATION_MS = 4_500;
+export const MOBILE_SLEEP_MAX_TICK_RATIO = 0.35;
+export const MOBILE_SLEEP_TICK_GAP_MS = 3_500;
 
 export interface ViolationEvaluationInput {
   currentCount: number;
@@ -55,6 +59,129 @@ export function evaluateViolation(input: ViolationEvaluationInput): ViolationEva
     reason: input.reason,
     timestamp: input.now
   };
+}
+
+export interface DeviceDetectionInput {
+  userAgent?: string;
+  maxTouchPoints?: number;
+  hasCoarsePointer?: boolean;
+}
+
+/**
+ * Detects whether the student is taking the exam on a mobile phone / tablet.
+ */
+export function isMobileExamDevice(input: DeviceDetectionInput): boolean {
+  const ua = String(input.userAgent || '');
+  if (/Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua)) {
+    return true;
+  }
+  return Boolean(input.hasCoarsePointer && (Number(input.maxTouchPoints) || 0) > 0);
+}
+
+export interface MobileVisibilityReturnInput {
+  hiddenDurationMs: number;
+  idleBeforeHideMs: number;
+  heartbeatTicksWhileHidden: number;
+  maxTickGapMs: number;
+  wasFrozen: boolean;
+  heartbeatIntervalMs?: number;
+}
+
+export interface MobileVisibilityReturnResult {
+  isScreenSleep: boolean;
+  classification: 'screen_sleep' | 'active_switch';
+  reason: string;
+}
+
+/**
+ * Classifies a mobile `visibilitychange` (hidden -> visible) cycle to distinguish
+ * phone screen sleep/lock from active tab/app switching:
+ * - Page `freeze` event fired -> OS suspended device (screen sleep)
+ * - Long idle period (>= 12s without interaction) before hiding -> auto screen timeout (screen sleep)
+ * - Timer suspension / large heartbeat clock gap during absence (>= 4.5s) -> CPU slept (screen sleep)
+ * - Otherwise (recent user interaction + CPU remained awake ticking) -> active tab/app switch (violation)
+ */
+export function classifyMobileVisibilityReturn(
+  input: MobileVisibilityReturnInput
+): MobileVisibilityReturnResult {
+  const intervalMs = input.heartbeatIntervalMs ?? 1000;
+  const hiddenMs = Math.max(0, Number(input.hiddenDurationMs) || 0);
+  const idleMs = Math.max(0, Number(input.idleBeforeHideMs) || 0);
+  const ticks = Math.max(0, Number(input.heartbeatTicksWhileHidden) || 0);
+  const maxGap = Math.max(0, Number(input.maxTickGapMs) || 0);
+
+  if (input.wasFrozen) {
+    return {
+      isScreenSleep: true,
+      classification: 'screen_sleep',
+      reason: 'Perangkat masuk mode sleep (browser freeze)'
+    };
+  }
+
+  if (idleMs >= MOBILE_IDLE_SLEEP_MS) {
+    return {
+      isScreenSleep: true,
+      classification: 'screen_sleep',
+      reason: 'Layar HP mati otomatis karena tidak ada sentuhan saat membaca soal'
+    };
+  }
+
+  if (hiddenMs >= MOBILE_SLEEP_MIN_DURATION_MS) {
+    const expectedTicks = Math.max(1, Math.floor(hiddenMs / intervalMs));
+    const tickRatio = ticks / expectedTicks;
+    if (tickRatio < MOBILE_SLEEP_MAX_TICK_RATIO || maxGap >= MOBILE_SLEEP_TICK_GAP_MS) {
+      return {
+        isScreenSleep: true,
+        classification: 'screen_sleep',
+        reason: 'Layar HP mati / terkunci (timer perangkat tertunda)'
+      };
+    }
+  }
+
+  return {
+    isScreenSleep: false,
+    classification: 'active_switch',
+    reason: 'Terdeteksi berpindah tab, membuka tab baru, atau membuka aplikasi lain!'
+  };
+}
+
+/**
+ * Detects split-screen / floating window resizing on mobile while ignoring
+ * normal orientation flips and virtual keyboard appearance on text inputs.
+ */
+export function isSuspiciousMobileSplitScreen(params: {
+  initialWidth: number;
+  initialHeight: number;
+  currentWidth: number;
+  currentHeight: number;
+  isTextInputFocused: boolean;
+}): boolean {
+  const { initialWidth, initialHeight, currentWidth, currentHeight, isTextInputFocused } = params;
+  if (initialWidth <= 0 || initialHeight <= 0 || currentWidth <= 0 || currentHeight <= 0) {
+    return false;
+  }
+
+  // Orientation change (portrait <-> landscape): width & height swapped
+  const wasPortrait = initialHeight >= initialWidth;
+  const isPortrait = currentHeight >= currentWidth;
+  if (wasPortrait !== isPortrait) {
+    return false;
+  }
+
+  const widthRatio = currentWidth / initialWidth;
+  const heightRatio = currentHeight / initialHeight;
+
+  // Horizontal split-screen (width shrinks dramatically)
+  if (widthRatio < 0.72) {
+    return true;
+  }
+
+  // Vertical split-screen (height shrinks dramatically without typing in a textarea/input)
+  if (!isTextInputFocused && heightRatio < 0.65) {
+    return true;
+  }
+
+  return false;
 }
 
 export interface ShortcutKeyLike {

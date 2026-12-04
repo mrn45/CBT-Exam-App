@@ -2,6 +2,7 @@ import { User, Ujian, Settings, Soal, DashboardStats } from '../types';
 import { db, auth } from './firebase';
 import { collection, doc, deleteDoc, getDocs, getDoc, setDoc, updateDoc, writeBatch, query, where, onSnapshot, orderBy } from 'firebase/firestore';
 import { gradeObjectiveAnswers, JenisSoal } from './questionTypes';
+import { computeDashboardStats, makeProgresDocId, normalizeId } from './examMonitoring';
 
 const dPDF = 'data:application/pdf;base64,JVBERi0xLjcKCjEgMCBvYmogICUgZW50cnkgcG9pbnQKPDwKICAvVHlwZSAvQ2F0YWxvZwogIC9QYWdlcyAyIDAgUgo+PgplbmRvYmoKCjIgMCBvYmoKPDwKICAvVHlwZSAvUGFnZXMKICAvTWVkaWFCb3ggWyAwIDAgMjAwIDIwMCBdCiAgL0NvdW50IDEKICAvS2lkcyBbIDMgMCBSIF0KPj4KZW5kb2JqCgozIDAgb2JqCjw8CiAgL1R5cGUgL1BhZ2UKICAvUGFyZW50IDIgMCBSCiAgL1Jlc291cmNlcyA8PAogICAgL0ZvbnQgPDwKICAgICAgL0YxIDQgMCBSCgogICAgPj4KICA+PgogIC9Db250ZW50cyA1IDAgUgo+PgplbmRvYmoKCjQgMCBvYmoKPDwKICAvVHlwZSAvRm9udAogIC9TdWJ0eXBlIC9UeXBlMQogIC9CYXNlRm9udCAvVGltZXMtUm9tYW4KPj4KZW5kb2JqCgo1IDAgb2JqICAlIHBhZ2UgY29udGVudAo8PAogIC9MZW5ndGggNDQKPj4Kc3RyZWFtCkJUCjcwIDUwIFRECi9GMSAxMiBUZgooSGVsbG8sIHdvcmxkISkgVGoKRVQKZW5kc3RyZWFtCmVuZG9iagoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDEwIDAwMDAwIG4gCjAwMDAwMDAwNjggMDAwMDAgbiAKMDAwMDAwMDE2NyAwMDAwMCBuIAowMDAwMDAwMjk2IDAwMDAwIG4gCjAwMDAwMDAzODQgMDAwMDAgbiAKdHJhaWxlcgo8PAogIC9TaXplIDYKICAvUk9PVCAxIDAgUgo+PgpzdGFydHhyZWYKNDc5CiUlRU9GCg==';
 const pastTimeStr = new Date(Date.now() - 3600000).toISOString().slice(0, 16);
@@ -66,7 +67,21 @@ async function ensureSeeded() {
 class FirestoreAPI {
   async getCol(path: string): Promise<any[]> {
     const snap = await getDocs(collection(db, path));
-    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    return snap.docs.map(d => ({ ...d.data(), id: d.id }));
+  }
+
+  private async resolveExamTotalSoal(idUjian: string, fallbackTotal?: number): Promise<number> {
+    if (typeof fallbackTotal === 'number' && fallbackTotal > 0) return fallbackTotal;
+    try {
+      const uSnap = await getDoc(doc(db, 'ujian', idUjian));
+      if (uSnap.exists()) {
+        const d = uSnap.data();
+        return (Number(d.jml_soal) || 0) + (Number(d.jml_essay) || 0);
+      }
+    } catch {
+      // Ignore fallback lookup errors
+    }
+    return 0;
   }
 
   async subscribe(action: string, payload: any, cb: (data: any)=>void) {
@@ -86,42 +101,41 @@ class FirestoreAPI {
     if (colName) {
       const q = colName === 'log_aktivitas' ? query(collection(db, colName), orderBy('timestamp', 'desc')) : collection(db, colName);
       return onSnapshot(q, (snap) => {
-        cb(snap.docs.map(d => ({id: d.id, ...d.data()})));
+        cb(snap.docs.map(d => ({ ...d.data(), id: d.id })));
       }, (err) => {
         console.warn("Snapshot error:", err);
       });
     }
     
     if (action === 'get_dashboard_stats') {
-      const state: any = { guru: [], siswa: [], mapel: [], kelas: [], ujian: [], nilai: [], progres: [] };
+      const state: any = {
+        guru: [],
+        siswa: [],
+        mapel: [],
+        kelas: [],
+        ujian: [],
+        nilai: [],
+        progres: [],
+        log_aktivitas: []
+      };
       const notify = () => {
-        const perfMap: Record<string, {total: number, count: number}> = {};
-        state.nilai.forEach((n: any) => {
-           const s = state.siswa.find((siswa: any) => siswa.id === n.id_siswa || siswa.nis === n.id_siswa || siswa.username === n.id_siswa);
-           if (s && s.id_kelas) {
-              const kName = s.id_kelas === 'ALL' ? 'Semua' : (state.kelas.find((k:any) => k.id === s.id_kelas)?.nama || s.id_kelas);
-              if (!perfMap[kName]) perfMap[kName] = { total: 0, count: 0 };
-              const score = Number(n.nilai_katrol) || Number(n.nilai_asli) || 0;
-              perfMap[kName].total += score;
-              perfMap[kName].count++;
-           }
-        });
-        const kelas_performance = Object.keys(perfMap).map(kName => ({
-           name: kName,
-           average: Math.round(perfMap[kName].total / perfMap[kName].count)
-        }));
-
-        cb({
-          guru: state.guru.length, siswa: state.siswa.length, mapel: state.mapel.length, kelas: state.kelas.length,
-          ujian: state.ujian.length, siswa_login: 0, siswa_belum_login: state.siswa.length,
-          siswa_selesai: state.nilai.length, siswa_mengerjakan: state.progres.filter((p:any) => p.status === 'Sedang Mengerjakan').length,
-          kelas_performance: kelas_performance.sort((a,b) => b.average - a.average)
-        });
+        cb(
+          computeDashboardStats({
+            guru: state.guru,
+            siswa: state.siswa,
+            mapel: state.mapel,
+            kelas: state.kelas,
+            ujian: state.ujian,
+            nilai: state.nilai,
+            progres: state.progres,
+            logs: state.log_aktivitas
+          })
+        );
       };
       
-      const unsubs = ['guru', 'siswa', 'mapel', 'kelas', 'ujian', 'nilai', 'progres'].map(col => {
+      const unsubs = ['guru', 'siswa', 'mapel', 'kelas', 'ujian', 'nilai', 'progres', 'log_aktivitas'].map(col => {
          return onSnapshot(collection(db, col), (snap) => {
-            state[col] = snap.docs.map(d => d.data());
+            state[col] = snap.docs.map(d => ({ ...d.data(), id: d.id }));
             notify();
          }, (err) => console.warn("Snapshot error (stats):", err));
       });
@@ -235,20 +249,27 @@ class FirestoreAPI {
               const sSnap = await getDocs(query(collection(db, 'siswa'), where('username', 'in', usernamesToTry)));
               if (!sSnap.empty) {
                 const s: any = sSnap.docs[0].data();
+                const canonicalStudentId = sSnap.docs[0].id;
                 const setDocData = await getDoc(doc(db, 'settings', 'global'));
                 const settingsData = setDocData.exists() ? (setDocData.data() as Settings) : null;
                 const isTokenRequired = !settingsData || settingsData.fitur_token !== false;
+                const studentUser = {
+                  ...u,
+                  id: canonicalStudentId,
+                  id_siswa: canonicalStudentId,
+                  id_kelas: normalizeId(s.id_kelas)
+                };
                 if (isTokenRequired) {
-                  return { success: true, require_token: true, temp_data: { ...u, id_siswa: sSnap.docs[0].id, id_kelas: s.id_kelas } };
+                  return { success: true, require_token: true, temp_data: studentUser };
                 } else {
-                  return { success: true, data: { ...u, id_siswa: sSnap.docs[0].id, id_kelas: s.id_kelas } };
+                  return { success: true, data: studentUser };
                 }
               }
             }
             if (u.role === 'Pengawas') {
               const gSnap = await getDocs(query(collection(db, 'guru'), where('username', 'in', usernamesToTry)));
               if (!gSnap.empty) {
-                const g: any = { id: gSnap.docs[0].id, ...gSnap.docs[0].data() };
+                const g: any = { ...gSnap.docs[0].data(), id: gSnap.docs[0].id };
                 u.mengajar = g.mengajar; u.id = g.id;
               }
             }
@@ -261,7 +282,7 @@ class FirestoreAPI {
         if (!gSnap.empty) {
           const matchedGuru = gSnap.docs.find(d => String(d.data().password || '').trim() === passwordStr);
           if (matchedGuru) {
-            const g = { id: matchedGuru.id, ...matchedGuru.data() } as any;
+            const g = { ...matchedGuru.data(), id: matchedGuru.id } as any;
             return { success: true, data: { id: g.id, username: g.username, role: 'Pengawas', nama: g.nama, mengajar: g.mengajar } };
           }
         }
@@ -271,14 +292,22 @@ class FirestoreAPI {
         if (!sSnap.empty) {
           const matchedSiswa = sSnap.docs.find(d => String(d.data().password || '').trim() === passwordStr);
           if (matchedSiswa) {
-            const s = { id: matchedSiswa.id, ...matchedSiswa.data() } as any;
+            const s = { ...matchedSiswa.data(), id: matchedSiswa.id } as any;
             const setDocData = await getDoc(doc(db, 'settings', 'global'));
             const settingsData = setDocData.exists() ? (setDocData.data() as Settings) : null;
             const isTokenRequired = !settingsData || settingsData.fitur_token !== false;
+            const studentUser = {
+              id: matchedSiswa.id,
+              username: s.username,
+              role: 'Siswa',
+              nama: s.nama,
+              id_siswa: matchedSiswa.id,
+              id_kelas: normalizeId(s.id_kelas)
+            };
             if (isTokenRequired) {
-              return { success: true, require_token: true, temp_data: { id: s.id, username: s.username, role: 'Siswa', nama: s.nama, id_siswa: s.id, id_kelas: s.id_kelas } };
+              return { success: true, require_token: true, temp_data: studentUser };
             } else {
-              return { success: true, data: { id: s.id, username: s.username, role: 'Siswa', nama: s.nama, id_siswa: s.id, id_kelas: s.id_kelas } };
+              return { success: true, data: studentUser };
             }
           }
         }
@@ -316,55 +345,29 @@ class FirestoreAPI {
         return { success: true, data: { token: currToken, expiry: currExpiry } };
       }
       
-      case 'get_dashboard_stats':
+      case 'get_dashboard_stats': {
         const [guru, siswa, mapel, kelas, ujian, nilai, progres, logs] = await Promise.all([
           this.getCol('guru'), this.getCol('siswa'), this.getCol('mapel'), this.getCol('kelas'), this.getCol('ujian'), this.getCol('nilai'), this.getCol('progres'), this.getCol('log_aktivitas')
         ]);
 
-        const activeUjian = ujian.filter((u: any) => u.status === 'Aktif');
-        const activeUjianIds = activeUjian.map((u: any) => String(u.id));
-
-        const targetedSiswa = siswa.filter((s: any) => 
-           activeUjian.some((u: any) => String(u.id_kelas) === 'ALL' || String(u.id_kelas) === String(s.id_kelas))
-        );
-        const targetedSiswaIds = new Set(targetedSiswa.map((s: any) => String(s.id)));
-
-        const activeProgres = progres.filter((p: any) => p.status === 'Sedang Mengerjakan' && activeUjianIds.includes(String(p.id_ujian)));
-        const mengerjakanIds = [...new Set(activeProgres.map((p: any) => String(p.id_siswa)))].filter(id => targetedSiswaIds.has(id));
-
-        const activeNilai = nilai.filter((n: any) => activeUjianIds.includes(String(n.id_ujian)));
-        const selesaiIds = [...new Set(activeNilai.map((n: any) => String(n.id_siswa)))].filter(id => targetedSiswaIds.has(id) && !mengerjakanIds.includes(id));
-
-        const todayStart = new Date();
-        todayStart.setHours(0, 0, 0, 0);
-        const todayLogs = logs.filter((l: any) => l.aktivitas === 'Login ke dalam sistem' && l.timestamp >= todayStart.getTime() && l.role === 'Siswa');
-        const loggedInIds = new Set(todayLogs.map((l: any) => String(l.id_user)));
-        
-        const telahLoginIds = new Set([...loggedInIds, ...mengerjakanIds, ...selesaiIds]);
-        const telahLoginCount = [...targetedSiswaIds].filter(id => telahLoginIds.has(id)).length;
-        const belumLoginCount = targetedSiswa.length - telahLoginCount;
-
         return { 
           success: true, 
-          data: {
-            guru: guru.length, siswa: siswa.length, mapel: mapel.length, kelas: kelas.length,
-            ujian: ujian.length, 
-            siswa_login: telahLoginCount, 
-            siswa_belum_login: belumLoginCount,
-            siswa_selesai: selesaiIds.length, 
-            siswa_mengerjakan: mengerjakanIds.length
-          } as DashboardStats
+          data: computeDashboardStats({ guru, siswa, mapel, kelas, ujian, nilai, progres, logs })
         };
+      }
 
-      case 'get_ujian_siswa':
+      case 'get_ujian_siswa': {
         const stUj = await this.getCol('ujian');
         const stMapel = await this.getCol('mapel');
         const stNilai = await this.getCol('nilai');
         const stProg = await this.getCol('progres');
+        const studentId = normalizeId(payload.id_siswa);
+        const studentKelasId = normalizeId(payload.id_kelas);
         
-        const exams = stUj.filter((u:any) => u.status === 'Aktif' && (u.id_kelas === 'ALL' || u.id_kelas === payload.id_kelas)).map((u:any) => {
-          const matchedNilai = stNilai.find((n:any) => n.id_ujian === u.id && n.id_siswa === payload.id_siswa);
-          const matchedProg = stProg.find((pr:any) => pr.id_ujian === u.id && pr.id_siswa === payload.id_siswa);
+        const exams = stUj.filter((u:any) => normalizeId(u.status) === 'Aktif' && (normalizeId(u.id_kelas) === 'ALL' || normalizeId(u.id_kelas) === studentKelasId)).map((u:any) => {
+          const examId = normalizeId(u.id);
+          const matchedNilai = stNilai.find((n:any) => normalizeId(n.id_ujian) === examId && normalizeId(n.id_siswa) === studentId);
+          const matchedProg = stProg.find((pr:any) => normalizeId(pr.id_ujian) === examId && normalizeId(pr.id_siswa) === studentId);
           let statusPengerjaan: 'Selesai' | 'Mengerjakan' | 'Belum Mulai' | 'Terindikasi Curang' = 'Belum Mulai';
           if (matchedNilai) {
             statusPengerjaan = (matchedNilai.terindikasi_curang || String(matchedNilai.status || '').toLowerCase().includes('curang'))
@@ -384,26 +387,32 @@ class FirestoreAPI {
             jml_soal: Number(u.jml_soal) || 0,
             jml_essay: Number(u.jml_essay) || 0,
             jml_opsi: Number(u.jml_opsi) || 4,
-            nama_mapel: stMapel.find((m:any) => m.id === u.id_mapel)?.nama || '-',
+            nama_mapel: stMapel.find((m:any) => normalizeId(m.id) === normalizeId(u.id_mapel))?.nama || '-',
             status_pengerjaan: statusPengerjaan,
             pelanggaran: Number(matchedProg?.pelanggaran ?? matchedNilai?.pelanggaran) || 0
           };
         });
         return { success: true, data: exams };
+      }
       
-      case 'mulai_ujian':
-        const chkNilai = await getDocs(query(collection(db, 'nilai'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
+      case 'mulai_ujian': {
+        const uId = normalizeId(payload.id_ujian);
+        const sId = normalizeId(payload.id_siswa);
+        if (!uId || !sId) {
+          return { success: false, message: 'Data sesi siswa/ujian tidak valid. Silakan login ulang.' };
+        }
+        const chkNilai = await getDocs(query(collection(db, 'nilai'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
         if (!chkNilai.empty) return { success: false, message: 'Ujian sudah diselesaikan!' };
         
-        const qSoals = await getDocs(query(collection(db, 'soal'), where('id_ujian', '==', payload.id_ujian)));
+        const qSoals = await getDocs(query(collection(db, 'soal'), where('id_ujian', '==', uId)));
         const qData = qSoals.docs.map(d => {
           const dt = d.data();
           delete dt.jawaban;
           return { id_soal: d.id, ...dt };
         });
 
-        const chkProg = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
-        const targetU2 = await getDoc(doc(db, 'ujian', payload.id_ujian));
+        const chkProg = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
+        const targetU2 = await getDoc(doc(db, 'ujian', uId));
         const dtUjian = targetU2.data() || {};
         const mappedUjian = {
           ...dtUjian,
@@ -418,17 +427,18 @@ class FirestoreAPI {
         let existingPelanggaran = 0;
         if (chkProg.empty) {
           const total_soal = mappedUjian.jml_soal + mappedUjian.jml_essay;
-          await setDoc(doc(collection(db, 'progres')), {
-            id_ujian: payload.id_ujian,
-            id_siswa: payload.id_siswa,
+          await setDoc(doc(db, 'progres', makeProgresDocId(uId, sId)), {
+            id_ujian: uId,
+            id_siswa: sId,
             status: 'Sedang Mengerjakan',
             terjawab: 0,
             total_soal,
             jawaban_sementara: {},
             pelanggaran: 0,
             terindikasi_curang: false,
-            alasan_pelanggaran: ''
-          });
+            alasan_pelanggaran: '',
+            updatedAt: Date.now()
+          }, { merge: true });
         } else {
           const progData = chkProg.docs[0].data();
           if (progData.terindikasi_curang || String(progData.status || '').toLowerCase().includes('curang')) {
@@ -447,20 +457,28 @@ class FirestoreAPI {
             pelanggaran: existingPelanggaran
           }
         };
+      }
 
-      case 'update_terjawab':
-        const pq = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
+      case 'update_terjawab': {
+        const uId = normalizeId(payload.id_ujian);
+        const sId = normalizeId(payload.id_siswa);
+        const pq = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
         if (!pq.empty) {
-          await updateDoc(doc(db, 'progres', pq.docs[0].id), { terjawab: payload.terjawab });
+          await updateDoc(doc(db, 'progres', pq.docs[0].id), { terjawab: payload.terjawab, updatedAt: Date.now() });
         }
         return { success: true };
+      }
 
       case 'record_violation': {
-        const vQ = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
+        const uId = normalizeId(payload.id_ujian);
+        const sId = normalizeId(payload.id_siswa);
+        if (!uId || !sId) return { success: false, message: 'ID ujian/siswa tidak valid' };
+        const vQ = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
         const violationUpdates: Record<string, any> = {
           pelanggaran: Number(payload.pelanggaran) || 0,
           alasan_pelanggaran: String(payload.alasan_pelanggaran || ''),
-          last_violation_at: Date.now()
+          last_violation_at: Date.now(),
+          updatedAt: Date.now()
         };
         if (payload.terindikasi_curang) {
           violationUpdates.status = 'Terindikasi Curang';
@@ -468,51 +486,143 @@ class FirestoreAPI {
         }
         if (!vQ.empty) {
           await updateDoc(doc(db, 'progres', vQ.docs[0].id), violationUpdates);
+        } else {
+          const total_soal = await this.resolveExamTotalSoal(uId, payload.total_soal);
+          await setDoc(doc(db, 'progres', makeProgresDocId(uId, sId)), {
+            id_ujian: uId,
+            id_siswa: sId,
+            status: payload.terindikasi_curang ? 'Terindikasi Curang' : 'Sedang Mengerjakan',
+            terjawab: Number(payload.terjawab) || 0,
+            total_soal,
+            jawaban_sementara: payload.jawaban || {},
+            terindikasi_curang: Boolean(payload.terindikasi_curang),
+            ...violationUpdates
+          }, { merge: true });
         }
         return { success: true };
       }
 
-      case 'force_submit_peserta':
-        const fsQ = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
+      case 'force_submit_peserta': {
+        const uId = normalizeId(payload.id_ujian);
+        const sId = normalizeId(payload.id_siswa);
+        const fsQ = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
         if (!fsQ.empty) {
           await updateDoc(doc(db, 'progres', fsQ.docs[0].id), { force_submit: true });
         }
         return { success: true };
+      }
 
-      case 'check_progres_status':
-        const cpQ = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
+      case 'check_progres_status': {
+        const uId = normalizeId(payload.id_ujian);
+        const sId = normalizeId(payload.id_siswa);
+        if (!uId || !sId) return { success: true, force_submit: false };
+        const cpQ = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
         if (!cpQ.empty) {
           const progData = cpQ.docs[0].data();
           if (progData.force_submit) {
             return { success: true, force_submit: true };
           }
+          return { success: true, force_submit: false };
+        }
+        // Auto-heal missing progres doc if student is actively inside ExamRoom and hasn't submitted yet
+        if (payload.total_soal !== undefined) {
+          const doneCheck = await getDocs(query(collection(db, 'nilai'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
+          if (doneCheck.empty) {
+            const total_soal = await this.resolveExamTotalSoal(uId, Number(payload.total_soal));
+            await setDoc(doc(db, 'progres', makeProgresDocId(uId, sId)), {
+              id_ujian: uId,
+              id_siswa: sId,
+              status: 'Sedang Mengerjakan',
+              terjawab: Number(payload.terjawab) || 0,
+              total_soal,
+              jawaban_sementara: payload.jawaban || {},
+              pelanggaran: Number(payload.pelanggaran) || 0,
+              terindikasi_curang: false,
+              alasan_pelanggaran: '',
+              updatedAt: Date.now()
+            }, { merge: true });
+          }
         }
         return { success: true, force_submit: false };
+      }
 
-      case 'sync_progres':
-        const cq = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
+      case 'sync_progres': {
+        const uId = normalizeId(payload.id_ujian);
+        const sId = normalizeId(payload.id_siswa);
+        if (!uId || !sId) return { success: false, message: 'ID ujian/siswa tidak valid' };
+        const cq = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
         if (!cq.empty) {
           const progDoc = cq.docs[0];
           const progData = progDoc.data();
           if (progData.force_submit) {
             return { success: true, force_submit: true };
           }
-          const updates: any = {};
+          const updates: any = { updatedAt: Date.now() };
           if (payload.terjawab !== undefined) updates.terjawab = payload.terjawab;
           if (payload.jawaban !== undefined) updates.jawaban_sementara = payload.jawaban;
-          
-          if (Object.keys(updates).length > 0) {
-            await updateDoc(doc(db, 'progres', progDoc.id), updates);
+          if (!progData.total_soal && payload.total_soal) updates.total_soal = Number(payload.total_soal);
+          await updateDoc(doc(db, 'progres', progDoc.id), updates);
+        } else {
+          // Auto-heal: recreate missing progres record so student always appears in Live Monitor
+          const doneCheck = await getDocs(query(collection(db, 'nilai'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
+          if (doneCheck.empty) {
+            const total_soal = await this.resolveExamTotalSoal(uId, Number(payload.total_soal));
+            await setDoc(doc(db, 'progres', makeProgresDocId(uId, sId)), {
+              id_ujian: uId,
+              id_siswa: sId,
+              status: 'Sedang Mengerjakan',
+              terjawab: Number(payload.terjawab) || 0,
+              total_soal,
+              jawaban_sementara: payload.jawaban || {},
+              pelanggaran: Number(payload.pelanggaran) || 0,
+              terindikasi_curang: false,
+              alasan_pelanggaran: '',
+              updatedAt: Date.now()
+            }, { merge: true });
           }
         }
         return { success: true, force_submit: false };
+      }
 
-      case 'submit_ujian':
-        const existingNilaiQ = await getDocs(query(collection(db, 'nilai'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
+      case 'submit_ujian': {
+        const uId = normalizeId(payload.id_ujian);
+        const sId = normalizeId(payload.id_siswa);
+        const existingNilaiQ = await getDocs(query(collection(db, 'nilai'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
         const isCheating = Boolean(payload.terindikasi_curang);
         const pelanggaranCount = Number(payload.pelanggaran) || 0;
         const alasanPelanggaran = String(payload.alasan_pelanggaran || '');
         const finalStatus = isCheating ? 'Terindikasi Curang' : 'Selesai';
+        const answeredCountOnSubmit = Object.values(payload.jawaban || {}).filter(
+          (v: any) => typeof v === 'string' && v.trim() !== ''
+        ).length;
+
+        const upsertFinalProgres = async (totalSoalHint?: number) => {
+          const pExisting = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId)));
+          if (!pExisting.empty) {
+            await updateDoc(doc(db, 'progres', pExisting.docs[0].id), {
+              status: finalStatus,
+              terjawab: answeredCountOnSubmit,
+              terindikasi_curang: isCheating,
+              pelanggaran: pelanggaranCount,
+              alasan_pelanggaran: alasanPelanggaran,
+              updatedAt: Date.now()
+            });
+          } else {
+            const total_soal = await this.resolveExamTotalSoal(uId, totalSoalHint);
+            await setDoc(doc(db, 'progres', makeProgresDocId(uId, sId)), {
+              id_ujian: uId,
+              id_siswa: sId,
+              status: finalStatus,
+              terjawab: answeredCountOnSubmit,
+              total_soal,
+              jawaban_sementara: payload.jawaban || {},
+              terindikasi_curang: isCheating,
+              pelanggaran: pelanggaranCount,
+              alasan_pelanggaran: alasanPelanggaran,
+              updatedAt: Date.now()
+            }, { merge: true });
+          }
+        };
 
         if (!existingNilaiQ.empty) {
           if (isCheating) {
@@ -523,28 +633,21 @@ class FirestoreAPI {
               alasan_pelanggaran: alasanPelanggaran
             });
           }
-          const pExisting = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
-          if (!pExisting.empty) {
-            await updateDoc(doc(db, 'progres', pExisting.docs[0].id), {
-              status: finalStatus,
-              terindikasi_curang: isCheating,
-              pelanggaran: pelanggaranCount,
-              alasan_pelanggaran: alasanPelanggaran
-            });
-          }
+          await upsertFinalProgres();
           return { success: true, message: 'Lembar Jawaban Berhasil Terkirim!' };
         }
 
-        const ujianDoc = await getDoc(doc(db, 'ujian', payload.id_ujian));
+        const ujianDoc = await getDoc(doc(db, 'ujian', uId));
         let kunciJawaban: Record<string, string> = {};
         let bobotJawaban: Record<string, number> = {};
         let jenisSoalMap: Record<string, JenisSoal> = {};
         let jml_soal_pg = 0;
+        let total_soal_ujian = 0;
         
         if (ujianDoc.exists()) {
           const uData = ujianDoc.data();
-          const kelasId = payload.id_kelas;
-          if (uData.id_kelas === 'ALL' && kelasId && uData.kunci_jawaban_kelas?.[kelasId]) {
+          const kelasId = normalizeId(payload.id_kelas);
+          if (normalizeId(uData.id_kelas) === 'ALL' && kelasId && uData.kunci_jawaban_kelas?.[kelasId]) {
             kunciJawaban = uData.kunci_jawaban_kelas[kelasId] || {};
             bobotJawaban = uData.bobot_jawaban_kelas?.[kelasId] || {};
             jenisSoalMap = uData.jenis_soal_kelas?.[kelasId] || {};
@@ -554,6 +657,7 @@ class FirestoreAPI {
             jenisSoalMap = uData.jenis_soal || {};
           }
           jml_soal_pg = Number(uData.jml_soal) || 0;
+          total_soal_ujian = jml_soal_pg + (Number(uData.jml_essay) || 0);
         }
         
         const { benarPg: bn, score } = gradeObjectiveAnswers({
@@ -565,8 +669,8 @@ class FirestoreAPI {
         });
         
         await setDoc(doc(collection(db, 'nilai')), {
-          id_ujian: payload.id_ujian,
-          id_siswa: payload.id_siswa,
+          id_ujian: uId,
+          id_siswa: sId,
           nilai_pg: score,
           nilai_asli: score,
           benar_pg: bn,
@@ -580,16 +684,9 @@ class FirestoreAPI {
           createdAt: Date.now()
         });
         
-        const pR = await getDocs(query(collection(db, 'progres'), where('id_ujian', '==', payload.id_ujian), where('id_siswa', '==', payload.id_siswa)));
-        if (!pR.empty) {
-          await updateDoc(doc(db, 'progres', pR.docs[0].id), {
-            status: finalStatus,
-            terindikasi_curang: isCheating,
-            pelanggaran: pelanggaranCount,
-            alasan_pelanggaran: alasanPelanggaran
-          });
-        }
+        await upsertFinalProgres(total_soal_ujian);
         return { success: true, message: isCheating ? 'Ujian dihentikan otomatis: Terindikasi Curang!' : 'Lembar Jawaban Berhasil Terkirim!' };
+      }
 
       case 'get_kelas': return { success: true, data: await this.getCol('kelas') };
       case 'get_mapel': return { success: true, data: await this.getCol('mapel') };

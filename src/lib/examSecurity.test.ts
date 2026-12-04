@@ -4,6 +4,9 @@ import {
   evaluateViolation,
   inspectExamShortcut,
   isCheatingStatus,
+  isMobileExamDevice,
+  classifyMobileVisibilityReturn,
+  isSuspiciousMobileSplitScreen,
   MAX_VIOLATION_WARNINGS
 } from './examSecurity';
 
@@ -106,3 +109,111 @@ test('isCheatingStatus detects cheating across status, flag, and violation count
   assert.equal(isCheatingStatus({ status: 'Sedang Mengerjakan', pelanggaran: 3 }), false);
   assert.equal(isCheatingStatus({ status: 'Selesai', pelanggaran: 0 }), false);
 });
+
+test('isMobileExamDevice distinguishes mobile phones from desktop browsers', () => {
+  assert.equal(
+    isMobileExamDevice({ userAgent: 'Mozilla/5.0 (Linux; Android 13; SM-A536E) AppleWebKit/537.36 Mobile' }),
+    true
+  );
+  assert.equal(
+    isMobileExamDevice({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)' }),
+    true
+  );
+  assert.equal(
+    isMobileExamDevice({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0', maxTouchPoints: 0, hasCoarsePointer: false }),
+    false
+  );
+});
+
+test('classifyMobileVisibilityReturn ignores phone sleep/screen-off but flags active tab/app switching', () => {
+  // 1. Phone auto-sleep after student reads question for 15s without touching screen
+  const idleSleep = classifyMobileVisibilityReturn({
+    hiddenDurationMs: 8000,
+    idleBeforeHideMs: 15000,
+    heartbeatTicksWhileHidden: 2,
+    maxTickGapMs: 1200,
+    wasFrozen: false
+  });
+  assert.equal(idleSleep.isScreenSleep, true);
+  assert.equal(idleSleep.classification, 'screen_sleep');
+
+  // 2. Phone screen locked manually via power button -> OS suspends timers (0 ticks in 10s)
+  const lockedSleep = classifyMobileVisibilityReturn({
+    hiddenDurationMs: 10000,
+    idleBeforeHideMs: 2000,
+    heartbeatTicksWhileHidden: 0,
+    maxTickGapMs: 10000,
+    wasFrozen: false
+  });
+  assert.equal(lockedSleep.isScreenSleep, true);
+
+  // 3. Browser explicitly froze page during OS sleep
+  const frozenSleep = classifyMobileVisibilityReturn({
+    hiddenDurationMs: 3000,
+    idleBeforeHideMs: 1500,
+    heartbeatTicksWhileHidden: 0,
+    maxTickGapMs: 3000,
+    wasFrozen: true
+  });
+  assert.equal(frozenSleep.isScreenSleep, true);
+
+  // 4. Student actively switches to another browser tab / app (screen stays ON, CPU awake & ticking)
+  const activeCheat = classifyMobileVisibilityReturn({
+    hiddenDurationMs: 10000,
+    idleBeforeHideMs: 2000,
+    heartbeatTicksWhileHidden: 9,
+    maxTickGapMs: 1100,
+    wasFrozen: false
+  });
+  assert.equal(activeCheat.isScreenSleep, false);
+  assert.equal(activeCheat.classification, 'active_switch');
+
+  // 5. Quick 2-second peek at another tab right after interacting -> still flagged
+  const quickPeek = classifyMobileVisibilityReturn({
+    hiddenDurationMs: 2000,
+    idleBeforeHideMs: 1000,
+    heartbeatTicksWhileHidden: 1,
+    maxTickGapMs: 1000,
+    wasFrozen: false
+  });
+  assert.equal(quickPeek.isScreenSleep, false);
+});
+
+test('isSuspiciousMobileSplitScreen catches split-screen while allowing rotation and essay keyboard', () => {
+  // Portrait -> Landscape rotation is allowed
+  assert.equal(
+    isSuspiciousMobileSplitScreen({
+      initialWidth: 390,
+      initialHeight: 844,
+      currentWidth: 844,
+      currentHeight: 390,
+      isTextInputFocused: false
+    }),
+    false
+  );
+
+  // Virtual keyboard while typing essay is allowed
+  assert.equal(
+    isSuspiciousMobileSplitScreen({
+      initialWidth: 390,
+      initialHeight: 844,
+      currentWidth: 390,
+      currentHeight: 450,
+      isTextInputFocused: true
+    }),
+    false
+  );
+
+  // Vertical split-screen (not typing in essay) is flagged
+  assert.equal(
+    isSuspiciousMobileSplitScreen({
+      initialWidth: 390,
+      initialHeight: 844,
+      currentWidth: 390,
+      currentHeight: 420,
+      isTextInputFocused: false
+    }),
+    true
+  );
+});
+

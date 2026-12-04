@@ -7,6 +7,9 @@ import { toast } from './ui/Toast';
 import {
   evaluateViolation,
   inspectExamShortcut,
+  isMobileExamDevice,
+  classifyMobileVisibilityReturn,
+  isSuspiciousMobileSplitScreen,
   MAX_VIOLATION_WARNINGS
 } from '../lib/examSecurity';
 import {
@@ -46,8 +49,10 @@ interface SecurityWarningState {
 
 export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => void }) {
   const { user } = useApp();
+  const studentId = user?.id_siswa || user?.id;
   const [timeLeft, setTimeLeft] = useState(exam.durasi * 60);
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answersHydrated, setAnswersHydrated] = useState(false);
   const answersRef = useRef<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
@@ -108,7 +113,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
 
       const res = await api.call('submit_ujian', {
         id_ujian: exam.id,
-        id_siswa: user?.id_siswa,
+        id_siswa: studentId,
         id_kelas: user?.id_kelas,
         jawaban: answersRef.current,
         jml_essay: exam.jml_essay,
@@ -118,10 +123,10 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       });
 
       if (res.success) {
-        localforage.removeItem(`exam_${exam.id}_${user?.id_siswa}`);
+        localforage.removeItem(`exam_${exam.id}_${studentId}`);
         if (isCheating && user) {
           api.call('add_activity_log', {
-            id_user: user.id || user.username,
+            id_user: studentId || user.username,
             nama_user: user.nama || user.username,
             role: user.role,
             aktivitas: `Ujian "${exam.judul}" dihentikan paksa (Terindikasi Curang - ${count} pelanggaran: ${alasan})`
@@ -136,7 +141,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
         setSubmitting(false);
       }
     },
-    [exam.id, exam.jml_essay, exam.judul, user, onComplete, exitFullscreenSafe]
+    [exam.id, exam.jml_essay, exam.judul, user, studentId, onComplete, exitFullscreenSafe]
   );
 
   // Derive questions based strictly on exam structure info
@@ -158,15 +163,17 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
 
   // Sync progress and answers auto-save to server real-time with debounce (autosave)
   useEffect(() => {
-    if (exam?.id && user?.id_siswa && !isSubmittingRef.current) {
+    if (exam?.id && studentId && answersHydrated && !isSubmittingRef.current) {
       setSavingState('saving');
       const handler = setTimeout(() => {
         api
           .call('sync_progres', {
             id_ujian: exam.id,
-            id_siswa: user.id_siswa,
+            id_siswa: studentId,
             terjawab: answeredCount,
-            jawaban: answers
+            total_soal: totalQuestions,
+            jawaban: answers,
+            pelanggaran: violationCountRef.current
           })
           .then(res => {
             if (res && res.force_submit) {
@@ -186,15 +193,26 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       }, 1000);
       return () => clearTimeout(handler);
     }
-  }, [answeredCount, answers, exam?.id, user?.id_siswa, forceSubmit]);
+  }, [answeredCount, answers, answersHydrated, totalQuestions, exam?.id, studentId, forceSubmit]);
 
-  // Poll for proctor force-submit periodically
+  // Poll for proctor force-submit periodically and auto-heal missing progress records
   useEffect(() => {
-    if (!exam?.id || !user?.id_siswa) return;
+    if (!exam?.id || !studentId || !answersHydrated) return;
     const poll = setInterval(() => {
       if (isSubmittingRef.current) return;
+      const currentAnswers = answersRef.current;
+      const currentAnsweredCount = Object.keys(currentAnswers).filter(
+        k => currentAnswers[k] && currentAnswers[k].trim() !== ''
+      ).length;
       api
-        .call('check_progres_status', { id_ujian: exam.id, id_siswa: user.id_siswa })
+        .call('check_progres_status', {
+          id_ujian: exam.id,
+          id_siswa: studentId,
+          terjawab: currentAnsweredCount,
+          total_soal: totalQuestions,
+          jawaban: currentAnswers,
+          pelanggaran: violationCountRef.current
+        })
         .then(res => {
           if (res?.force_submit) {
             forceSubmit('Ujian Anda telah dihentikan paksa oleh Pengawas.');
@@ -203,26 +221,32 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
         .catch(() => {});
     }, 15000);
     return () => clearInterval(poll);
-  }, [exam?.id, user?.id_siswa, forceSubmit]);
+  }, [exam?.id, studentId, answersHydrated, totalQuestions, forceSubmit]);
 
   // Load cached answers merged with server ones
   useEffect(() => {
-    if (exam?.id && user?.id_siswa) {
-      const key = `exam_${exam.id}_${user.id_siswa}`;
+    if (exam?.id && studentId) {
+      const key = `exam_${exam.id}_${studentId}`;
       const serverVal = exam.jawaban_sementara || {};
 
       localforage
         .getItem<Record<string, string>>(key)
         .then(cachedVal => {
           const mergedAnswers = { ...serverVal, ...(cachedVal || {}) };
+          answersRef.current = mergedAnswers;
           setAnswers(mergedAnswers);
+          setAnswersHydrated(true);
         })
         .catch(err => {
           console.warn('Failed loading local cache, falling back to server:', err);
+          answersRef.current = serverVal;
           setAnswers(serverVal);
+          setAnswersHydrated(true);
         });
+    } else {
+      setAnswersHydrated(true);
     }
-  }, [exam?.id, user?.id_siswa]);
+  }, [exam?.id, studentId]);
 
   // Exam countdown timer
   useEffect(() => {
@@ -244,8 +268,90 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
     tryEnterFullscreen();
   }, [tryEnterFullscreen]);
 
-  // Anti-cheat Security Lock: Tab switch, New Tab, Minimize, Blur, Shortcuts, Context Menu, Fullscreen Exit
+  // Screen Wake Lock: keep student's phone screen awake while reading exam questions
   useEffect(() => {
+    let wakeLockSentinel: { release: () => Promise<void> } | null = null;
+    let disposed = false;
+
+    const acquireWakeLock = async () => {
+      if (disposed || document.hidden) return;
+      try {
+        const nav = navigator as Navigator & {
+          wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+        };
+        if (nav.wakeLock && typeof nav.wakeLock.request === 'function') {
+          wakeLockSentinel = await nav.wakeLock.request('screen');
+        }
+      } catch {
+        // Wake Lock may be unsupported or require a user gesture; silently ignore
+      }
+    };
+
+    acquireWakeLock();
+
+    const handleReacquire = () => {
+      if (!document.hidden && !wakeLockSentinel) {
+        acquireWakeLock();
+      }
+    };
+
+    const handleVisibleReacquire = () => {
+      if (!document.hidden) {
+        acquireWakeLock();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibleReacquire);
+    window.addEventListener('pointerdown', handleReacquire, { passive: true });
+    window.addEventListener('touchstart', handleReacquire, { passive: true });
+
+    return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', handleVisibleReacquire);
+      window.removeEventListener('pointerdown', handleReacquire);
+      window.removeEventListener('touchstart', handleReacquire);
+      if (wakeLockSentinel) {
+        wakeLockSentinel.release().catch(() => {});
+        wakeLockSentinel = null;
+      }
+    };
+  }, []);
+
+  // Anti-cheat Security Lock: Tab switch, New Tab, Minimize, Blur, Split-Screen, Shortcuts, Context Menu, Fullscreen Exit
+  // Mobile screen sleep / auto-off is exempted from cheating detection while keeping all other protections active.
+  useEffect(() => {
+    const isMobile = isMobileExamDevice({
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+      maxTouchPoints: typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0,
+      hasCoarsePointer:
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+          ? window.matchMedia('(pointer: coarse)').matches
+          : false
+    });
+
+    // Track user interactions & mobile hidden lifecycle to distinguish phone sleep vs active tab/app switch
+    let lastInteractionAt = Date.now();
+    let mobileHiddenAt: number | null = null;
+    let mobileIdleBeforeHideMs = 0;
+    let mobileWasFrozen = false;
+    let mobileHeartbeatTicks = 0;
+    let mobileMaxTickGapMs = 0;
+    let mobileLastTickAt = Date.now();
+    let mobileHeartbeatId: ReturnType<typeof setInterval> | null = null;
+    let baselineWidth = window.innerWidth;
+    let baselineHeight = window.innerHeight;
+
+    const stopMobileHeartbeat = () => {
+      if (mobileHeartbeatId !== null) {
+        clearInterval(mobileHeartbeatId);
+        mobileHeartbeatId = null;
+      }
+    };
+
+    const markUserInteraction = () => {
+      lastInteractionAt = Date.now();
+    };
+
     const triggerViolation = (reason: string) => {
       if (isSubmittingRef.current) return;
 
@@ -264,14 +370,21 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       setViolationCount(evalResult.nextCount);
 
       // Sync violation immediately to Live Monitor Pengawas in Firestore
-      if (exam?.id && user?.id_siswa) {
+      if (exam?.id && studentId) {
+        const currentAnswers = answersRef.current;
+        const currentAnsweredCount = Object.keys(currentAnswers).filter(
+          k => currentAnswers[k] && currentAnswers[k].trim() !== ''
+        ).length;
         api
           .call('record_violation', {
             id_ujian: exam.id,
-            id_siswa: user.id_siswa,
+            id_siswa: studentId,
             pelanggaran: evalResult.nextCount,
             alasan_pelanggaran: reason,
-            terindikasi_curang: evalResult.shouldForceSubmit
+            terindikasi_curang: evalResult.shouldForceSubmit,
+            terjawab: currentAnsweredCount,
+            total_soal: totalQuestions,
+            jawaban: currentAnswers
           })
           .catch(() => {});
       }
@@ -289,7 +402,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
         if (user) {
           api
             .call('add_activity_log', {
-              id_user: user.id || user.username,
+              id_user: studentId || user.username,
               nama_user: user.nama || user.username,
               role: user.role,
               aktivitas: `Peringatan Keamanan ${evalResult.nextCount}/${MAX_VIOLATION_WARNINGS} pada ujian "${exam.judul}": ${reason}`
@@ -308,15 +421,77 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       }
     };
 
+    const handleFreeze = () => {
+      if (isMobile) {
+        mobileWasFrozen = true;
+      }
+    };
+
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        triggerViolation(
-          'Terdeteksi berpindah tab, membuka tab baru, atau meminimalkan browser!'
-        );
+        if (!isMobile) {
+          triggerViolation(
+            'Terdeteksi berpindah tab, membuka tab baru, atau meminimalkan browser!'
+          );
+          return;
+        }
+
+        // On mobile: defer evaluation until screen/tab returns so genuine phone sleep is not misclassified as cheating
+        const now = Date.now();
+        mobileHiddenAt = now;
+        mobileIdleBeforeHideMs = now - lastInteractionAt;
+        mobileWasFrozen = false;
+        mobileHeartbeatTicks = 0;
+        mobileMaxTickGapMs = 0;
+        mobileLastTickAt = now;
+
+        stopMobileHeartbeat();
+        mobileHeartbeatId = setInterval(() => {
+          const tickNow = Date.now();
+          const gap = tickNow - mobileLastTickAt;
+          if (gap > mobileMaxTickGapMs) {
+            mobileMaxTickGapMs = gap;
+          }
+          mobileLastTickAt = tickNow;
+          if (document.hidden) {
+            mobileHeartbeatTicks += 1;
+          }
+        }, 1000);
+      } else if (isMobile && mobileHiddenAt !== null) {
+        const now = Date.now();
+        const finalGap = now - mobileLastTickAt;
+        if (finalGap > mobileMaxTickGapMs) {
+          mobileMaxTickGapMs = finalGap;
+        }
+        stopMobileHeartbeat();
+
+        const hiddenDurationMs = now - mobileHiddenAt;
+        const result = classifyMobileVisibilityReturn({
+          hiddenDurationMs,
+          idleBeforeHideMs: mobileIdleBeforeHideMs,
+          heartbeatTicksWhileHidden: mobileHeartbeatTicks,
+          maxTickGapMs: mobileMaxTickGapMs,
+          wasFrozen: mobileWasFrozen
+        });
+
+        mobileHiddenAt = null;
+        mobileWasFrozen = false;
+        lastInteractionAt = now;
+
+        if (result.isScreenSleep) {
+          toast('Layar HP kembali aktif. Mode sleep tidak dihitung sebagai pelanggaran.', 'info');
+        } else {
+          triggerViolation(result.reason);
+        }
       }
     };
 
     const handleBlur = () => {
+      if (isMobile) {
+        // On mobile, screen dim/lock, low-battery popups, and calls trigger blur without cheating;
+        // genuine tab/app switching is caught via visibilitychange & split-screen detection.
+        return;
+      }
       setTimeout(() => {
         if (document.activeElement && document.activeElement.tagName === 'IFRAME') {
           return;
@@ -333,8 +508,43 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       }, 50);
     };
 
-    const handlePageHide = () => {
+    const handlePageHide = (e: PageTransitionEvent) => {
+      // On mobile (especially iOS Safari), locking the screen fires pagehide with persisted=true
+      if (isMobile && e.persisted) return;
+      if (isMobile) return;
       triggerViolation('Terdeteksi meminimalkan browser atau meninggalkan halaman ujian!');
+    };
+
+    const handleResize = () => {
+      if (!isMobile || document.hidden) return;
+      const activeTag = document.activeElement?.tagName;
+      const isTextInputFocused = activeTag === 'TEXTAREA' || activeTag === 'INPUT';
+      const currentWidth = window.innerWidth;
+      const currentHeight = window.innerHeight;
+
+      // Update baseline when rotating portrait <-> landscape cleanly
+      const wasPortrait = baselineHeight >= baselineWidth;
+      const isPortrait = currentHeight >= currentWidth;
+      if (wasPortrait !== isPortrait) {
+        baselineWidth = currentWidth;
+        baselineHeight = currentHeight;
+        return;
+      }
+
+      if (
+        isSuspiciousMobileSplitScreen({
+          initialWidth: baselineWidth,
+          initialHeight: baselineHeight,
+          currentWidth,
+          currentHeight,
+          isTextInputFocused
+        })
+      ) {
+        triggerViolation('Terdeteksi menggunakan mode layar terbagi (Split-Screen) saat ujian!');
+      } else if (currentWidth > baselineWidth || currentHeight > baselineHeight) {
+        baselineWidth = Math.max(baselineWidth, currentWidth);
+        baselineHeight = Math.max(baselineHeight, currentHeight);
+      }
     };
 
     const handleFullscreenChange = () => {
@@ -343,11 +553,14 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       if (nowFullscreen) {
         wasFullscreenRef.current = true;
       } else if (wasFullscreenRef.current && !isSubmittingRef.current) {
+        // Ignore fullscreen exit caused by mobile screen turning off
+        if (isMobile && document.hidden) return;
         triggerViolation('Terdeteksi keluar dari mode Layar Penuh (Fullscreen) saat ujian!');
       }
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      markUserInteraction();
       const check = inspectExamShortcut({
         key: e.key,
         ctrlKey: e.ctrlKey,
@@ -383,10 +596,15 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('freeze', handleFreeze);
     window.addEventListener('blur', handleBlur);
     window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('resize', handleResize);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('touchstart', markUserInteraction, { capture: true, passive: true });
+    window.addEventListener('pointerdown', markUserInteraction, { capture: true, passive: true });
+    window.addEventListener('scroll', markUserInteraction, { capture: true, passive: true });
     document.addEventListener('contextmenu', handleContextMenu);
     document.addEventListener('copy', handleClipboard);
     document.addEventListener('cut', handleClipboard);
@@ -394,25 +612,31 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
+      stopMobileHeartbeat();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('freeze', handleFreeze);
       window.removeEventListener('blur', handleBlur);
       window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('resize', handleResize);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('touchstart', markUserInteraction, true);
+      window.removeEventListener('pointerdown', markUserInteraction, true);
+      window.removeEventListener('scroll', markUserInteraction, true);
       document.removeEventListener('contextmenu', handleContextMenu);
       document.removeEventListener('copy', handleClipboard);
       document.removeEventListener('cut', handleClipboard);
       document.removeEventListener('paste', handleClipboard);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [exam.id, exam.judul, user, forceSubmit]);
+  }, [exam.id, exam.judul, user, studentId, totalQuestions, forceSubmit]);
 
   const handleAnswer = (id: string, val: string) => {
     setAnswers(prev => {
       const updated = { ...prev, [id]: val };
-      if (exam?.id && user?.id_siswa) {
+      if (exam?.id && studentId) {
         localforage
-          .setItem(`exam_${exam.id}_${user.id_siswa}`, updated)
+          .setItem(`exam_${exam.id}_${studentId}`, updated)
           .catch(err => console.warn(err));
       }
       return updated;
@@ -423,9 +647,9 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
     setAnswers(prev => {
       const nextVal = toggleComplexOption(prev[id], opt);
       const updated = { ...prev, [id]: nextVal };
-      if (exam?.id && user?.id_siswa) {
+      if (exam?.id && studentId) {
         localforage
-          .setItem(`exam_${exam.id}_${user.id_siswa}`, updated)
+          .setItem(`exam_${exam.id}_${studentId}`, updated)
           .catch(err => console.warn(err));
       }
       return updated;
@@ -463,7 +687,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
     setSubmitting(true);
     const res = await api.call('submit_ujian', {
       id_ujian: exam.id,
-      id_siswa: user?.id_siswa,
+      id_siswa: studentId,
       id_kelas: user?.id_kelas,
       jawaban: answers,
       jml_essay: exam.jml_essay,
@@ -471,7 +695,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       pelanggaran: violationCountRef.current
     });
     if (res.success) {
-      localforage.removeItem(`exam_${exam.id}_${user?.id_siswa}`);
+      localforage.removeItem(`exam_${exam.id}_${studentId}`);
       exitFullscreenSafe();
       toast('Lembar jawaban berhasil dikumpulkan', 'success');
       onComplete();

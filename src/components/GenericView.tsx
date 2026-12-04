@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/context';
 import { toast } from './ui/Toast';
-import { Layers, Plus, Search, Filter, Download, Upload, RefreshCw, ShieldAlert, Check } from 'lucide-react';
+import { Layers, Plus, Search, Filter, Download, Upload, RefreshCw, ShieldAlert, Check, UserCheck, UserX, ChevronDown, ChevronUp } from 'lucide-react';
 import { motion } from 'motion/react';
 import { GenericModal } from './GenericModal';
 import { db } from '../lib/firebase';
 import { deleteDoc, doc, updateDoc, collection, getDocs, query, where, setDoc } from 'firebase/firestore';
 import { isCheatingStatus, MAX_VIOLATION_WARNINGS } from '../lib/examSecurity';
+import { buildMonitorRows, computeMonitorAttendance, findStudentByAnyId, normalizeId } from '../lib/examMonitoring';
 import { JenisSoal, parseAnswerOptions, toggleComplexOption } from '../lib/questionTypes';
 import * as XLSX from 'xlsx';
 
@@ -27,6 +28,9 @@ export function GenericView({ menu }: { menu: string }) {
   const [kelasList, setKelasList] = useState<any[]>([]);
   const [siswaList, setSiswaList] = useState<any[]>([]);
   const [ujianList, setUjianList] = useState<any[]>([]);
+  const [monitorNilaiList, setMonitorNilaiList] = useState<any[]>([]);
+  const [monitorLogs, setMonitorLogs] = useState<any[]>([]);
+  const [attendanceView, setAttendanceView] = useState<'none' | 'logged_in' | 'not_logged_in'>('none');
   const [filterMapel, setFilterMapel] = useState<string>('');
   const [filterKelas, setFilterKelas] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -35,10 +39,24 @@ export function GenericView({ menu }: { menu: string }) {
   const [logDateEnd, setLogDateEnd] = useState<string>('');
   const [logNamaFilter, setLogNamaFilter] = useState<string>('');
 
+  const refreshMonitorMeta = async () => {
+    try {
+      const [nilaiSnap, logsSnap] = await Promise.all([
+        getDocs(collection(db, 'nilai')),
+        getDocs(collection(db, 'log_aktivitas'))
+      ]);
+      setMonitorNilaiList(nilaiSnap.docs.map(d => ({ ...d.data(), id: d.id })));
+      setMonitorLogs(logsSnap.docs.map(d => ({ ...d.data(), id: d.id })));
+    } catch (e) {
+      console.error('Failed to load monitor attendance metadata:', e);
+    }
+  };
+
   useEffect(() => {
     setFilterMapel('');
     setFilterKelas('');
     setSearchQuery('');
+    setAttendanceView('none');
     if (['data_cp', 'input_cp', 'rekap', 'katrol', 'monitor', 'data_guru', 'data_siswa', 'ujian', 'koreksi'].includes(menu)) {
       const fetchFilters = async () => {
         try {
@@ -46,26 +64,29 @@ export function GenericView({ menu }: { menu: string }) {
           const kelasSnap = await getDocs(collection(db, 'kelas'));
           const siswaSnap = await getDocs(collection(db, 'siswa'));
           const ujianSnap = await getDocs(collection(db, 'ujian'));
-          let mList = mapelSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+          let mList = mapelSnap.docs.map(d => ({ ...d.data(), id: d.id }));
           if (user?.role === 'Pengawas' && user?.mengajar && Array.isArray(user.mengajar)) {
-            const allowedMapel = user.mengajar.map((m: any) => m.id_mapel);
+            const allowedMapel = user.mengajar.map((m: any) => normalizeId(m.id_mapel));
             const isAllMapel = allowedMapel.includes('ALL');
             if (!isAllMapel) {
-              mList = mList.filter(m => allowedMapel.includes(m.id));
+              mList = mList.filter(m => allowedMapel.includes(normalizeId(m.id)));
             }
           }
           setMapelList(mList);
-          let kList = kelasSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+          let kList = kelasSnap.docs.map(d => ({ ...d.data(), id: d.id }));
           if (user?.role === 'Pengawas' && user?.mengajar && Array.isArray(user.mengajar)) {
-            const allowedKelas = user.mengajar.map((m: any) => m.id_kelas);
+            const allowedKelas = user.mengajar.map((m: any) => normalizeId(m.id_kelas));
             const isAllKelas = allowedKelas.includes('ALL');
             if (!isAllKelas) {
-              kList = kList.filter(k => allowedKelas.includes(k.id));
+              kList = kList.filter(k => allowedKelas.includes(normalizeId(k.id)));
             }
           }
           setKelasList(kList);
-          setSiswaList(siswaSnap.docs.map(d => ({ id: d.id, ...d.data() })));
-          setUjianList(ujianSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+          setSiswaList(siswaSnap.docs.map(d => ({ ...d.data(), id: d.id })));
+          setUjianList(ujianSnap.docs.map(d => ({ ...d.data(), id: d.id })));
+          if (menu === 'monitor') {
+            await refreshMonitorMeta();
+          }
         } catch (e) {
           console.error("Failed to load filters: ", e);
         }
@@ -421,23 +442,37 @@ export function GenericView({ menu }: { menu: string }) {
          toast('Semua data berhasil dikosongkan', 'success');
       } else if (deleteTarget.type === 'reset_semua') {
          for (const row of filteredData) {
-             await deleteDoc(doc(db, 'progres', row.id));
-             const qs = await getDocs(query(collection(db, 'nilai'), where('id_siswa', '==', row.id_siswa), where('id_ujian', '==', row.id_ujian)));
+             if (row.id && !String(row.id).startsWith('nilai_')) {
+               await deleteDoc(doc(db, 'progres', row.id));
+             }
+             const pqs = await getDocs(query(collection(db, 'progres'), where('id_siswa', '==', normalizeId(row.id_siswa)), where('id_ujian', '==', normalizeId(row.id_ujian))));
+             for (const d of pqs.docs) {
+                 await deleteDoc(doc(db, 'progres', d.id));
+             }
+             const qs = await getDocs(query(collection(db, 'nilai'), where('id_siswa', '==', normalizeId(row.id_siswa)), where('id_ujian', '==', normalizeId(row.id_ujian))));
              for (const d of qs.docs) {
                  await deleteDoc(doc(db, 'nilai', d.id));
              }
          }
+         await refreshMonitorMeta();
          toast('Semua peserta berhasil direset', 'success');
       } else if (deleteTarget.type === 'selesai_paksa') {
          const res = await api.call('force_submit_peserta', { id_ujian: deleteTarget.id_ujian, id_siswa: deleteTarget.id_siswa });
          if (!res.success) throw new Error(res.message);
          toast('Ujian siswa berhasil dihentikan paksa', 'success');
       } else if (menu === 'monitor') {
-         await deleteDoc(doc(db, 'progres', deleteTarget.id));
-         const qs = await getDocs(query(collection(db, 'nilai'), where('id_siswa', '==', deleteTarget.id_siswa), where('id_ujian', '==', deleteTarget.id_ujian)));
+         if (deleteTarget.id && !String(deleteTarget.id).startsWith('nilai_')) {
+           await deleteDoc(doc(db, 'progres', deleteTarget.id));
+         }
+         const pqs = await getDocs(query(collection(db, 'progres'), where('id_siswa', '==', normalizeId(deleteTarget.id_siswa)), where('id_ujian', '==', normalizeId(deleteTarget.id_ujian))));
+         for (const d of pqs.docs) {
+             await deleteDoc(doc(db, 'progres', d.id));
+         }
+         const qs = await getDocs(query(collection(db, 'nilai'), where('id_siswa', '==', normalizeId(deleteTarget.id_siswa)), where('id_ujian', '==', normalizeId(deleteTarget.id_ujian))));
          for (const d of qs.docs) {
              await deleteDoc(doc(db, 'nilai', d.id));
          }
+         await refreshMonitorMeta();
          toast('Siswa berhasil direset dan dapat mengerjakan ulang ujian', 'success');
       } else {
          await deleteDoc(doc(db, getColName(), deleteTarget.id));
@@ -540,54 +575,66 @@ export function GenericView({ menu }: { menu: string }) {
     fileInput.click();
   };
 
-  const filteredData = data.filter((row: any) => {
-    if (user?.role === 'Pengawas' && user.mengajar && Array.isArray(user.mengajar)) {
-      const allowedKelas = user.mengajar.map((m:any) => m.id_kelas);
-      const allowedMapel = user.mengajar.map((m:any) => m.id_mapel);
-      
-      const isAllKelas = allowedKelas.includes('ALL');
-      const isAllMapel = allowedMapel.includes('ALL');
+  const sourceRows = menu === 'monitor'
+    ? buildMonitorRows({ progresList: data, nilaiList: monitorNilaiList, ujianList })
+    : data;
 
-      if (!isAllKelas) {
-        if (['rekap', 'katrol', 'monitor', 'koreksi'].includes(menu)) {
-           const siswa = siswaList.find(s => s.id === row.id_siswa);
-           if (!siswa || !allowedKelas.includes(siswa.id_kelas)) return false;
-        } else if (row.id_kelas && !allowedKelas.includes(row.id_kelas)) {
-           return false;
-        }
-      }
-      
-      if (!isAllMapel) {
-         if (['rekap', 'katrol', 'monitor', 'koreksi'].includes(menu)) {
-            const ujian = ujianList.find(u => u.id === row.id_ujian);
-            if (!ujian || !allowedMapel.includes(ujian.id_mapel)) return false;
-         } else if (row.id_mapel && !allowedMapel.includes(row.id_mapel)) {
-            return false;
-         }
+  const teacherAllowedKelas =
+    user?.role === 'Pengawas' && user.mengajar && Array.isArray(user.mengajar)
+      ? (() => {
+          const list = user.mengajar.map((m: any) => normalizeId(m.id_kelas));
+          return list.includes('ALL') ? null : list;
+        })()
+      : null;
+
+  const teacherAllowedMapel =
+    user?.role === 'Pengawas' && user.mengajar && Array.isArray(user.mengajar)
+      ? (() => {
+          const list = user.mengajar.map((m: any) => normalizeId(m.id_mapel));
+          return list.includes('ALL') ? null : list;
+        })()
+      : null;
+
+  const filteredData = sourceRows.filter((row: any) => {
+    if (teacherAllowedKelas) {
+      if (['rekap', 'katrol', 'monitor', 'koreksi'].includes(menu)) {
+        const siswa = findStudentByAnyId(siswaList, row.id_siswa);
+        if (!siswa || !teacherAllowedKelas.includes(normalizeId(siswa.id_kelas))) return false;
+      } else if (row.id_kelas && !teacherAllowedKelas.includes(normalizeId(row.id_kelas))) {
+        return false;
       }
     }
 
-    if ((menu === 'data_cp' || menu === 'input_cp') && filterMapel && row.id_mapel !== filterMapel) return false;
-    if ((menu === 'data_cp' || menu === 'input_cp') && filterKelas && row.id_kelas !== filterKelas) return false;
+    if (teacherAllowedMapel) {
+      if (['rekap', 'katrol', 'monitor', 'koreksi'].includes(menu)) {
+        const ujian = ujianList.find(u => normalizeId(u.id) === normalizeId(row.id_ujian));
+        if (!ujian || !teacherAllowedMapel.includes(normalizeId(ujian.id_mapel))) return false;
+      } else if (row.id_mapel && !teacherAllowedMapel.includes(normalizeId(row.id_mapel))) {
+        return false;
+      }
+    }
+
+    if ((menu === 'data_cp' || menu === 'input_cp') && filterMapel && normalizeId(row.id_mapel) !== normalizeId(filterMapel)) return false;
+    if ((menu === 'data_cp' || menu === 'input_cp') && filterKelas && normalizeId(row.id_kelas) !== normalizeId(filterKelas)) return false;
     
     if (['rekap', 'katrol', 'monitor', 'koreksi'].includes(menu)) {
       if (filterKelas) {
-        const siswa = siswaList.find(s => s.id === row.id_siswa);
-        if (siswa && siswa.id_kelas !== filterKelas) return false;
+        const siswa = findStudentByAnyId(siswaList, row.id_siswa);
+        if (!siswa || normalizeId(siswa.id_kelas) !== normalizeId(filterKelas)) return false;
       }
       if (filterMapel) {
-        const ujian = ujianList.find(u => u.id === row.id_ujian);
-        if (ujian && ujian.id_mapel !== filterMapel) return false;
+        const ujian = ujianList.find(u => normalizeId(u.id) === normalizeId(row.id_ujian));
+        if (!ujian || normalizeId(ujian.id_mapel) !== normalizeId(filterMapel)) return false;
       }
     }
 
     if (menu === 'ujian') {
-      if (filterMapel && row.id_mapel !== filterMapel && row.id_mapel !== 'ALL') return false;
-      if (filterKelas && row.id_kelas !== filterKelas && row.id_kelas !== 'ALL') return false;
+      if (filterMapel && normalizeId(row.id_mapel) !== normalizeId(filterMapel) && normalizeId(row.id_mapel) !== 'ALL') return false;
+      if (filterKelas && normalizeId(row.id_kelas) !== normalizeId(filterKelas) && normalizeId(row.id_kelas) !== 'ALL') return false;
     }
 
     if (menu === 'data_siswa') {
-      if (filterKelas && row.id_kelas !== filterKelas) return false;
+      if (filterKelas && normalizeId(row.id_kelas) !== normalizeId(filterKelas)) return false;
     }
 
     if (menu === 'log_aktivitas') {
@@ -613,11 +660,32 @@ export function GenericView({ menu }: { menu: string }) {
     }
 
     if (searchQuery) {
-      const searchableStr = Object.values(row).join(' ').toLowerCase();
-      if (!searchableStr.includes(searchQuery.toLowerCase())) return false;
+      const qLower = searchQuery.toLowerCase();
+      const siswa = findStudentByAnyId(siswaList, row.id_siswa);
+      const ujian = ujianList.find(u => normalizeId(u.id) === normalizeId(row.id_ujian));
+      const searchableStr = [
+        ...Object.values(row),
+        siswa?.nama || '',
+        siswa?.username || '',
+        ujian?.judul || ''
+      ].join(' ').toLowerCase();
+      if (!searchableStr.includes(qLower)) return false;
     }
     return true;
   });
+
+  const monitorAttendance = menu === 'monitor'
+    ? computeMonitorAttendance({
+        siswaList,
+        ujianList,
+        progresRows: sourceRows,
+        logs: monitorLogs,
+        filterKelas,
+        filterMapel,
+        allowedKelas: teacherAllowedKelas,
+        allowedMapel: teacherAllowedMapel
+      })
+    : { sudahLoginBelumMulai: [], belumLogin: [] };
 
   const handleExportData = () => {
     let headers = [...schema];
@@ -743,7 +811,10 @@ export function GenericView({ menu }: { menu: string }) {
                   onClick={async () => {
                     setLoading(true);
                     try {
-                      const res = await api.call('get_progres', {});
+                      const [res] = await Promise.all([
+                        api.call('get_progres', {}),
+                        refreshMonitorMeta()
+                      ]);
                       setData(res.data || []);
                       toast('Data berhasil diperbarui', 'success');
                     } catch(err) {
@@ -835,32 +906,127 @@ export function GenericView({ menu }: { menu: string }) {
       </div>
 
       {menu === 'monitor' && !loading && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3.5 flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Sedang Mengerjakan</span>
-            <span className="text-xl font-bold font-mono text-amber-600">
-              {filteredData.filter(r => !isCheatingStatus(r) && String(r.status || '').toLowerCase().includes('mengerjakan')).length}
-            </span>
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3.5 flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Sedang Mengerjakan</span>
+              <span className="text-xl font-bold font-mono text-amber-600">
+                {filteredData.filter(r => !isCheatingStatus(r) && String(r.status || '').toLowerCase().includes('mengerjakan')).length}
+              </span>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3.5 flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Selesai Normal</span>
+              <span className="text-xl font-bold font-mono text-emerald-600">
+                {filteredData.filter(r => !isCheatingStatus(r) && String(r.status || '').toLowerCase() === 'selesai').length}
+              </span>
+            </div>
+            <div className={`rounded-2xl px-4 py-3.5 flex items-center justify-between border ${
+              filteredData.some(r => isCheatingStatus(r))
+                ? 'bg-rose-50 border-rose-300 text-rose-700'
+                : 'bg-white border-slate-200 text-slate-500'
+            }`}>
+              <span className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5">
+                <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+                Terindikasi Curang
+              </span>
+              <span className="text-xl font-bold font-mono text-rose-600">
+                {filteredData.filter(r => isCheatingStatus(r)).length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAttendanceView(prev => (prev === 'logged_in' ? 'none' : 'logged_in'))}
+              className={`rounded-2xl px-4 py-3.5 flex items-center justify-between border text-left transition-colors cursor-pointer ${
+                attendanceView === 'logged_in'
+                  ? 'bg-sky-50 border-sky-300 text-sky-800'
+                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <span className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5">
+                <UserCheck className="w-4 h-4 text-sky-600 shrink-0" />
+                Sudah Login (Belum Mulai)
+              </span>
+              <span className="text-xl font-bold font-mono text-sky-600 flex items-center gap-1">
+                {monitorAttendance.sudahLoginBelumMulai.length}
+                {attendanceView === 'logged_in' ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAttendanceView(prev => (prev === 'not_logged_in' ? 'none' : 'not_logged_in'))}
+              className={`rounded-2xl px-4 py-3.5 flex items-center justify-between border text-left transition-colors cursor-pointer ${
+                attendanceView === 'not_logged_in'
+                  ? 'bg-slate-100 border-slate-300 text-slate-800'
+                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <span className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5">
+                <UserX className="w-4 h-4 text-slate-500 shrink-0" />
+                Belum Login
+              </span>
+              <span className="text-xl font-bold font-mono text-slate-700 flex items-center gap-1">
+                {monitorAttendance.belumLogin.length}
+                {attendanceView === 'not_logged_in' ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </span>
+            </button>
           </div>
-          <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3.5 flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Selesai Normal</span>
-            <span className="text-xl font-bold font-mono text-emerald-600">
-              {filteredData.filter(r => !isCheatingStatus(r) && String(r.status || '').toLowerCase() === 'selesai').length}
-            </span>
-          </div>
-          <div className={`rounded-2xl px-5 py-3.5 flex items-center justify-between border ${
-            filteredData.some(r => isCheatingStatus(r))
-              ? 'bg-rose-50 border-rose-300 text-rose-700'
-              : 'bg-white border-slate-200 text-slate-500'
-          }`}>
-            <span className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
-              <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
-              Terindikasi Curang
-            </span>
-            <span className="text-xl font-bold font-mono text-rose-600">
-              {filteredData.filter(r => isCheatingStatus(r)).length}
-            </span>
-          </div>
+
+          {attendanceView !== 'none' && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-4">
+              <div className="flex items-center justify-between mb-3">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  {attendanceView === 'logged_in'
+                    ? `Siswa Sudah Login Namun Belum Mulai Ujian (${monitorAttendance.sudahLoginBelumMulai.length})`
+                    : `Siswa Belum Login Hari Ini (${monitorAttendance.belumLogin.length})`}
+                </h4>
+                <button
+                  type="button"
+                  onClick={refreshMonitorMeta}
+                  className="text-xs font-semibold text-violet-600 hover:text-violet-700 flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Perbarui Status Login
+                </button>
+              </div>
+              {(() => {
+                const list =
+                  attendanceView === 'logged_in'
+                    ? monitorAttendance.sudahLoginBelumMulai
+                    : monitorAttendance.belumLogin;
+                if (list.length === 0) {
+                  return (
+                    <p className="text-xs text-slate-500">
+                      {attendanceView === 'logged_in'
+                        ? 'Semua siswa yang sudah login telah masuk ke lembar pengerjaan ujian.'
+                        : 'Seluruh siswa pada filter ini sudah tercatat login.'}
+                    </p>
+                  );
+                }
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {list.map((s) => {
+                      const kelasNama =
+                        kelasList.find((k) => normalizeId(k.id) === normalizeId(s.id_kelas))?.nama ||
+                        String(s.id_kelas || '-');
+                      return (
+                        <div
+                          key={s.id}
+                          className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-800 truncate">{s.nama || s.id}</p>
+                            <p className="text-[11px] text-slate-500 font-mono">{s.username || '-'}</p>
+                          </div>
+                          <span className="shrink-0 ml-2 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-bold text-slate-600">
+                            Kelas {kelasNama}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
         </div>
       )}
 
@@ -1033,11 +1199,11 @@ export function GenericView({ menu }: { menu: string }) {
                           </span>
                         ) : c === 'id_siswa' ? (
                           <span className="truncate max-w-[200px] inline-block align-bottom font-medium text-slate-700">
-                             {siswaList.find(s => s.id === row[c])?.nama || row[c]}
+                             {findStudentByAnyId(siswaList, row[c])?.nama || row[c]}
                           </span>
                         ) : c === 'id_ujian' ? (
                           <span className="truncate max-w-[200px] inline-block align-bottom font-medium text-slate-700">
-                             {ujianList.find(u => u.id === row[c])?.judul || row[c]}
+                             {ujianList.find(u => normalizeId(u.id) === normalizeId(row[c]))?.judul || row[c]}
                           </span>
                         ) : c === 'nilai_asli' ? (
                           settings?.tampilkan_jawaban_benar === true && (user?.role === 'Guru' || user?.role === 'Pengawas' || user?.role === 'Admin') ? (

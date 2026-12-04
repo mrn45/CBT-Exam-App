@@ -29,7 +29,7 @@ export function Login() {
         } else {
           login(res.data);
           api.call('add_activity_log', {
-            id_user: res.data.id || res.data.username,
+            id_user: res.data.id_siswa || res.data.id || res.data.username,
             nama_user: res.data.nama || res.data.username,
             role: res.data.role,
             aktivitas: 'Login ke dalam sistem'
@@ -53,7 +53,7 @@ export function Login() {
         setShowTokenModal(false);
         login(res.data);
         api.call('add_activity_log', {
-          id_user: res.data.id || res.data.username,
+          id_user: res.data.id_siswa || res.data.id || res.data.username,
           nama_user: res.data.nama || res.data.username,
           role: res.data.role,
           aktivitas: 'Login ke dalam sistem'

@@ -11,11 +11,13 @@ export function StudentHome({ onStartExam }: { onStartExam: (exam: Ujian) => voi
   const [exams, setExams] = useState<Ujian[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const studentId = user?.id_siswa || user?.id;
+
   useEffect(() => {
     let unsub: any = null;
-    if (user) {
+    if (user && studentId) {
       setLoading(true);
-      api.subscribe('get_ujian_siswa', { id_siswa: user.id_siswa, id_kelas: user.id_kelas }, (newdata) => {
+      api.subscribe('get_ujian_siswa', { id_siswa: studentId, id_kelas: user.id_kelas }, (newdata) => {
          setExams(newdata || []);
          setLoading(false);
       }).then(u => { unsub = u; });
@@ -23,7 +25,7 @@ export function StudentHome({ onStartExam }: { onStartExam: (exam: Ujian) => voi
     return () => {
       if (typeof unsub === 'function') unsub();
     }
-  }, [user]);
+  }, [user, studentId]);
 
   const handleStartExam = async (exam: Ujian) => {
     if (exam.status_pengerjaan === 'Selesai') {
@@ -36,7 +38,7 @@ export function StudentHome({ onStartExam }: { onStartExam: (exam: Ujian) => voi
     }
     
     // Simulate beginning
-    const startRes = await api.call('mulai_ujian', { id_ujian: exam.id, id_siswa: user?.id_siswa });
+    const startRes = await api.call('mulai_ujian', { id_ujian: exam.id, id_siswa: studentId });
     
     if (startRes.success) {
       const examWithAnswers = {
