@@ -286,3 +286,101 @@ export function buildForceFinishPayloads(params: {
     progresUpdatePayload
   };
 }
+
+export interface ReopenExamPayloadResult {
+  mergedJawaban: Record<string, string>;
+  terjawab: number;
+  totalSoal: number;
+  startedAt: number;
+  progresRestorePayload: Record<string, any>;
+}
+
+/**
+ * Builds deterministic Firestore restoration payload when a proctor/admin clicks
+ * "Buka Akses Ujian" for a student previously locked out due to cheating.
+ *
+ * Guarantees:
+ * - All previously saved answers (PG, PG Kompleks, Essay) from both `nilai` and `progres`
+ *   are merged and preserved so the student continues without restarting from scratch.
+ * - Violation state (`terindikasi_curang`, `pelanggaran`, `alasan_pelanggaran`, `force_submit`, `dipaksa_selesai`)
+ *   is cleanly reset so the student can resume with `status: 'Sedang Mengerjakan'`.
+ * - Preserves `started_at` if meaningful remaining exam duration exists; otherwise grants fresh `started_at`
+ *   so the student is not immediately auto-submitted by an expired clock upon re-entry.
+ */
+export function buildReopenExamPayload(params: {
+  idUjian: string | number;
+  idSiswa: string | number;
+  ujianData?: Record<string, any> | null;
+  progresDocs?: Record<string, any>[];
+  nilaiDocs?: Record<string, any>[];
+  now?: number;
+}): ReopenExamPayloadResult {
+  const uId = normalizeId(params.idUjian);
+  const sId = normalizeId(params.idSiswa);
+  const nowMs = params.now ?? Date.now();
+  const progresDocs = params.progresDocs || [];
+  const nilaiDocs = params.nilaiDocs || [];
+
+  const sortedNilai = [...nilaiDocs].sort(
+    (a, b) => (Number(a.createdAt || a.forcedAt) || 0) - (Number(b.createdAt || b.forcedAt) || 0)
+  );
+  const sortedProgres = [...progresDocs].sort(
+    (a, b) => (Number(a.updatedAt) || 0) - (Number(b.updatedAt) || 0)
+  );
+
+  // Merge all saved answers across historical nilai docs and progres docs so zero answers are lost
+  const mergedJawaban = mergeSavedAnswers(
+    ...sortedNilai.map((n) => n.jawaban_essay),
+    ...sortedProgres.map((p) => p.jawaban_sementara)
+  );
+
+  const terjawab = countAnswered(mergedJawaban);
+  const ujianTotalSoal =
+    (Number(params.ujianData?.jml_soal) || 0) + (Number(params.ujianData?.jml_essay) || 0);
+  const maxProgresTotal = sortedProgres.reduce(
+    (max, p) => Math.max(max, Number(p.total_soal) || 0),
+    0
+  );
+  const totalSoal = ujianTotalSoal > 0 ? ujianTotalSoal : maxProgresTotal;
+
+  // Preserve original started_at if there is still >= 60s remaining; otherwise reset to nowMs
+  const durasiMenit =
+    Number(params.ujianData?.durasi_menit) || Number(params.ujianData?.durasi) || 0;
+  const candidateStarts = sortedProgres
+    .map((p) => Number(p.started_at))
+    .filter((v) => Number.isFinite(v) && v > 0);
+  const existingStartedAt = candidateStarts.length > 0 ? Math.min(...candidateStarts) : 0;
+
+  let startedAt = nowMs;
+  if (existingStartedAt > 0) {
+    if (durasiMenit <= 0 || existingStartedAt + durasiMenit * 60_000 > nowMs + 60_000) {
+      startedAt = existingStartedAt;
+    }
+  }
+
+  const progresRestorePayload: Record<string, any> = {
+    id_ujian: uId,
+    id_siswa: sId,
+    status: 'Sedang Mengerjakan',
+    terjawab,
+    total_soal: totalSoal,
+    jawaban_sementara: mergedJawaban,
+    terindikasi_curang: false,
+    pelanggaran: 0,
+    alasan_pelanggaran: '',
+    force_submit: false,
+    dipaksa_selesai: false,
+    started_at: startedAt,
+    reopened_at: nowMs,
+    updatedAt: nowMs
+  };
+
+  return {
+    mergedJawaban,
+    terjawab,
+    totalSoal,
+    startedAt,
+    progresRestorePayload
+  };
+}
+

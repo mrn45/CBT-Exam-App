@@ -3,11 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { StrictMode } from 'react';
 import { AppProvider, useApp } from './lib/context';
 import { ToastContainer, useToastManager } from './components/ui/Toast';
 import { Login } from './components/Login';
 import { Dashboard } from './components/Dashboard';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 function AppContent() {
   const { user } = useApp();
@@ -23,8 +23,10 @@ function AppContent() {
 
 export default function App() {
   return (
-    <AppProvider>
-      <AppContent />
-    </AppProvider>
+    <ErrorBoundary>
+      <AppProvider>
+        <AppContent />
+      </AppProvider>
+    </ErrorBoundary>
   );
 }

@@ -6,7 +6,8 @@ import {
   isFinalizedExamStatus,
   mergeSavedAnswers,
   countAnswered,
-  buildForceFinishPayloads
+  buildForceFinishPayloads,
+  buildReopenExamPayload
 } from './forceFinish';
 
 test('isForceFinishedStatus and isFinalizedExamStatus detect Dipaksa Selesai cleanly', () => {
@@ -166,3 +167,89 @@ test('buildForceFinishPayloads preserves Terindikasi Curang if student was alrea
   assert.equal(result.nilaiDocPayload.terindikasi_curang, true);
   assert.equal(result.nilaiDocPayload.nilai_asli, 50);
 });
+
+test('buildReopenExamPayload restores cheating-locked student to Sedang Mengerjakan while preserving all saved answers', () => {
+  const now = 1_700_000_600_000;
+  const started10MinAgo = now - 10 * 60_000;
+
+  const result = buildReopenExamPayload({
+    idUjian: 'u_bindo',
+    idSiswa: 's_7a',
+    ujianData: { jml_soal: 20, jml_essay: 5, durasi_menit: 90 },
+    nilaiDocs: [
+      {
+        status: 'Terindikasi Curang',
+        terindikasi_curang: true,
+        pelanggaran: 4,
+        jawaban_essay: JSON.stringify({
+          Soal1: 'A',
+          Soal2: 'B,D',
+          essay_1: 'Jawaban essay tersimpan di nilai'
+        }),
+        createdAt: now - 60_000
+      }
+    ],
+    progresDocs: [
+      {
+        status: 'Terindikasi Curang',
+        terindikasi_curang: true,
+        pelanggaran: 4,
+        alasan_pelanggaran: 'Keluar fullscreen',
+        started_at: started10MinAgo,
+        jawaban_sementara: {
+          Soal1: 'A',
+          Soal3: 'C',
+          essay_2: 'Jawaban essay nomor 2'
+        },
+        updatedAt: now - 30_000
+      }
+    ],
+    now
+  });
+
+  assert.deepEqual(result.mergedJawaban, {
+    Soal1: 'A',
+    Soal2: 'B,D',
+    Soal3: 'C',
+    essay_1: 'Jawaban essay tersimpan di nilai',
+    essay_2: 'Jawaban essay nomor 2'
+  });
+  assert.equal(result.terjawab, 5);
+  assert.equal(result.totalSoal, 25);
+  assert.equal(result.startedAt, started10MinAgo);
+  assert.equal(result.progresRestorePayload.status, 'Sedang Mengerjakan');
+  assert.equal(result.progresRestorePayload.terindikasi_curang, false);
+  assert.equal(result.progresRestorePayload.pelanggaran, 0);
+  assert.equal(result.progresRestorePayload.alasan_pelanggaran, '');
+  assert.equal(result.progresRestorePayload.force_submit, false);
+  assert.equal(result.progresRestorePayload.dipaksa_selesai, false);
+  assert.deepEqual(result.progresRestorePayload.jawaban_sementara, result.mergedJawaban);
+});
+
+test('buildReopenExamPayload resets expired started_at so reopened student is not auto-submitted immediately', () => {
+  const now = 1_700_010_000_000;
+  const expiredStart = now - 120 * 60_000; // 2 hours ago on a 60-minute exam
+
+  const result = buildReopenExamPayload({
+    idUjian: 'u_ipa',
+    idSiswa: 's_7b',
+    ujianData: { jml_soal: 10, jml_essay: 2, durasi_menit: 60 },
+    progresDocs: [
+      {
+        status: 'Terindikasi Curang',
+        terindikasi_curang: true,
+        pelanggaran: 4,
+        started_at: expiredStart,
+        jawaban_sementara: { Soal1: 'B', essay_1: 'Tetap tersimpan' },
+        updatedAt: now - 10_000
+      }
+    ],
+    now
+  });
+
+  assert.equal(result.startedAt, now);
+  assert.equal(result.progresRestorePayload.started_at, now);
+  assert.deepEqual(result.mergedJawaban, { Soal1: 'B', essay_1: 'Tetap tersimpan' });
+  assert.equal(result.terjawab, 2);
+});
+

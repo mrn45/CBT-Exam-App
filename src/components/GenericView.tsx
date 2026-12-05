@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/context';
 import { toast } from './ui/Toast';
-import { Layers, Plus, Search, Filter, Download, Upload, RefreshCw, ShieldAlert, Check, UserCheck, UserX, ChevronDown, ChevronUp } from 'lucide-react';
+import { Layers, Plus, Search, Filter, Download, Upload, RefreshCw, ShieldAlert, Check, UserCheck, UserX, ChevronDown, ChevronUp, Unlock } from 'lucide-react';
 import { motion } from 'motion/react';
 import { GenericModal } from './GenericModal';
 import { db } from '../lib/firebase';
@@ -10,6 +10,7 @@ import { deleteDoc, doc, updateDoc, collection, getDocs, query, where, setDoc } 
 import { isCheatingStatus, MAX_VIOLATION_WARNINGS } from '../lib/examSecurity';
 import { buildMonitorRows, computeMonitorAttendance, findStudentByAnyId, normalizeId } from '../lib/examMonitoring';
 import { isForceFinishedStatus } from '../lib/forceFinish';
+import { safeLocalStorageGet, safeLocalStorageSet } from '../lib/browserCompat';
 import { JenisSoal, parseAnswerOptions, toggleComplexOption } from '../lib/questionTypes';
 import * as XLSX from 'xlsx';
 
@@ -21,7 +22,7 @@ export function GenericView({ menu }: { menu: string }) {
   const [editingData, setEditingData] = useState<any>(null);
   const [inlineValues, setInlineValues] = useState<Record<string, Record<string, string>>>({});
   const [realTimeRefresh, setRealTimeRefresh] = useState(() => {
-    const saved = localStorage.getItem('realtime_refresh_monitor');
+    const saved = safeLocalStorageGet('realtime_refresh_monitor');
     return saved === null ? true : saved === 'true';
   });
   
@@ -474,13 +475,41 @@ export function GenericView({ menu }: { menu: string }) {
              aktivitas: `Menyelesaikan paksa ujian "${ujianTitle}" peserta ${matchedStudent?.nama || deleteTarget.id_siswa} (Dipaksa Selesai)`
            });
          }
-         await refreshMonitorMeta();
-         if (!realTimeRefresh) {
-           const fresh = await api.call('get_progres', {});
-           setData(fresh.data || []);
-         }
-         toast('Ujian peserta berhasil dipaksa selesai. Jawaban tersimpan telah dikirim ke Nilai Akhir.', 'success');
-      } else if (menu === 'monitor') {
+          await refreshMonitorMeta();
+          if (!realTimeRefresh) {
+            const fresh = await api.call('get_progres', {});
+            setData(fresh.data || []);
+          }
+          toast('Ujian peserta berhasil dipaksa selesai. Jawaban tersimpan telah dikirim ke Nilai Akhir.', 'success');
+       } else if (deleteTarget.type === 'buka_akses') {
+          const matchedStudent = findStudentByAnyId(siswaList, deleteTarget.id_siswa);
+          const res = await api.call('buka_akses_ujian', {
+            id_ujian: deleteTarget.id_ujian,
+            id_siswa: deleteTarget.id_siswa
+          });
+          if (!res.success) throw new Error(res.message);
+          if (user) {
+            const ujianTitle = ujianList.find(u => normalizeId(u.id) === normalizeId(deleteTarget.id_ujian))?.judul || deleteTarget.id_ujian;
+            api.call('add_activity_log', {
+              id_user: user.id || user.username,
+              nama_user: user.nama || user.username,
+              role: user.role,
+              aktivitas: `Membuka kembali akses ujian "${ujianTitle}" peserta ${matchedStudent?.nama || deleteTarget.id_siswa} (seluruh jawaban tersimpan tetap dipertahankan)`
+            });
+          }
+          await refreshMonitorMeta();
+          if (!realTimeRefresh) {
+            const fresh = await api.call('get_progres', {});
+            setData(fresh.data || []);
+          }
+          const savedCount = Number(res.data?.terjawab) || 0;
+          toast(
+            savedCount > 0
+              ? `Akses ujian berhasil dibuka kembali! ${savedCount} jawaban sebelumnya tetap tersimpan.`
+              : 'Akses ujian berhasil dibuka kembali! Siswa dapat melanjutkan pengerjaan.',
+            'success'
+          );
+       } else if (menu === 'monitor') {
          if (deleteTarget.id && !String(deleteTarget.id).startsWith('nilai_')) {
            await deleteDoc(doc(db, 'progres', deleteTarget.id));
          }
@@ -765,15 +794,54 @@ export function GenericView({ menu }: { menu: string }) {
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
           <div className="bg-white border border-slate-200 rounded-3xl p-6 w-full max-w-sm shadow-2xl relative text-center">
             <h3 className="text-xl font-bold text-slate-900 mb-2">
-              {deleteTarget.type === 'kosongkan_data' ? 'Konfirmasi Kosongkan Data' : (deleteTarget.type === 'reset_semua' ? 'Konfirmasi Reset Semua' : (deleteTarget.type === 'selesai_paksa' ? 'Selesai Paksa' : (menu === 'monitor' ? 'Konfirmasi Reset' : 'Konfirmasi Hapus')))}
+              {deleteTarget.type === 'kosongkan_data'
+                ? 'Konfirmasi Kosongkan Data'
+                : deleteTarget.type === 'reset_semua'
+                  ? 'Konfirmasi Reset Semua'
+                  : deleteTarget.type === 'selesai_paksa'
+                    ? 'Selesai Paksa'
+                    : deleteTarget.type === 'buka_akses'
+                      ? 'Buka Akses Ujian'
+                      : menu === 'monitor'
+                        ? 'Konfirmasi Reset'
+                        : 'Konfirmasi Hapus'}
             </h3>
             <p className="text-sm text-slate-500 mb-6">
-              {deleteTarget.type === 'kosongkan_data' ? 'Yakin ingin mengosongkan seluruh data pada tabel ini? Aksi ini tidak dapat dikembalikan.' : (deleteTarget.type === 'reset_semua' ? 'Yakin ingin mereset seluruh ujian siswa di tabel ini? Aksi ini tidak dapat dikembalikan.' : (deleteTarget.type === 'selesai_paksa' ? 'Yakin ingin menyelesaikan paksa ujian peserta ini? Status akan langsung berubah menjadi Dipaksa Selesai dan seluruh jawaban tersimpan akan dikirim ke Nilai Akhir.' : (menu === 'monitor' ? 'Yakin ingin mereset ujian siswa ini dari awal?' : 'Yakin ingin menghapus data ini?')))}
+              {deleteTarget.type === 'kosongkan_data'
+                ? 'Yakin ingin mengosongkan seluruh data pada tabel ini? Aksi ini tidak dapat dikembalikan.'
+                : deleteTarget.type === 'reset_semua'
+                  ? 'Yakin ingin mereset seluruh ujian siswa di tabel ini? Aksi ini tidak dapat dikembalikan.'
+                  : deleteTarget.type === 'selesai_paksa'
+                    ? 'Yakin ingin menyelesaikan paksa ujian peserta ini? Status akan langsung berubah menjadi Dipaksa Selesai dan seluruh jawaban tersimpan akan dikirim ke Nilai Akhir.'
+                    : deleteTarget.type === 'buka_akses'
+                      ? 'Yakin ingin membuka kembali akses ujian peserta ini? Siswa dapat melanjutkan pengerjaan tanpa mengulang dari awal, dan seluruh jawaban yang sudah tersimpan tetap aman.'
+                      : menu === 'monitor'
+                        ? 'Yakin ingin mereset ujian siswa ini dari awal?'
+                        : 'Yakin ingin menghapus data ini?'}
             </p>
             <div className="flex gap-3">
               <button onClick={() => setDeleteTarget(null)} className="flex-1 bg-slate-100 py-3 rounded-full hover:bg-slate-200 font-semibold text-slate-700 btn-touch">Batal</button>
-              <button onClick={confirmDelete} className={`flex-1 ${deleteTarget.type === 'reset_semua' ? 'bg-orange-600 hover:bg-orange-700' : 'bg-red-600 hover:bg-red-700'} py-3 rounded-full text-white font-semibold btn-touch shadow-lg`}>
-                {deleteTarget.type === 'kosongkan_data' ? 'Kosongkan' : (deleteTarget.type === 'reset_semua' ? 'Reset Semua' : (deleteTarget.type === 'selesai_paksa' ? 'Selesai Paksa' : (menu === 'monitor' ? 'Reset' : 'Hapus')))}
+              <button
+                onClick={confirmDelete}
+                className={`flex-1 ${
+                  deleteTarget.type === 'buka_akses'
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : deleteTarget.type === 'reset_semua'
+                      ? 'bg-orange-600 hover:bg-orange-700'
+                      : 'bg-red-600 hover:bg-red-700'
+                } py-3 rounded-full text-white font-semibold btn-touch shadow-lg`}
+              >
+                {deleteTarget.type === 'kosongkan_data'
+                  ? 'Kosongkan'
+                  : deleteTarget.type === 'reset_semua'
+                    ? 'Reset Semua'
+                    : deleteTarget.type === 'selesai_paksa'
+                      ? 'Selesai Paksa'
+                      : deleteTarget.type === 'buka_akses'
+                        ? 'Buka Akses'
+                        : menu === 'monitor'
+                          ? 'Reset'
+                          : 'Hapus'}
               </button>
             </div>
           </div>
@@ -816,7 +884,7 @@ export function GenericView({ menu }: { menu: string }) {
                     onClick={() => {
                       const next = !realTimeRefresh;
                       setRealTimeRefresh(next);
-                      localStorage.setItem('realtime_refresh_monitor', String(next));
+                      safeLocalStorageSet('realtime_refresh_monitor', String(next));
                     }}
                     className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${realTimeRefresh ? 'bg-violet-600' : 'bg-slate-300'}`}
                   >
@@ -1350,7 +1418,25 @@ export function GenericView({ menu }: { menu: string }) {
                         )}
                         
                         {menu === 'monitor' ? (
-                          <div className="flex gap-2 justify-end">
+                          <div className="flex gap-2 justify-end items-center">
+                            {rowIsCheating && (
+                              <button
+                                onClick={() => {
+                                  const studentInfo = findStudentByAnyId(siswaList, row.id_siswa);
+                                  setDeleteTarget({
+                                    type: 'buka_akses',
+                                    id_ujian: row.id_ujian,
+                                    id_siswa: row.id_siswa,
+                                    nama_siswa: studentInfo?.nama || row.id_siswa
+                                  });
+                                }}
+                                data-testid="btn-buka-akses"
+                                className="text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 px-3 py-1.5 rounded-lg text-xs font-semibold btn-touch transition-colors inline-flex items-center gap-1.5"
+                              >
+                                <Unlock className="w-3.5 h-3.5 shrink-0" />
+                                Buka Akses Ujian
+                              </button>
+                            )}
                             {!rowIsCheating && !isForceFinishedStatus(row) && String(row.status || '').toLowerCase().includes('mengerjakan') && (
                               <button
                                 onClick={() => {

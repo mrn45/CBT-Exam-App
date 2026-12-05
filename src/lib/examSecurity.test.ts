@@ -7,6 +7,10 @@ import {
   isMobileExamDevice,
   classifyMobileVisibilityReturn,
   isSuspiciousMobileSplitScreen,
+  isEditableElementTag,
+  isTextEntryElement,
+  shouldIgnoreSecurityEventDuringEssay,
+  ESSAY_INTERACTION_GRACE_MS,
   MAX_VIOLATION_WARNINGS
 } from './examSecurity';
 
@@ -80,7 +84,7 @@ test('evaluateViolation debounces simultaneous blur + visibilitychange within co
   assert.equal(duplicate.shouldForceSubmit, false);
 });
 
-test('inspectExamShortcut blocks and flags tab/window/devtools shortcuts', () => {
+test('inspectExamShortcut blocks and flags tab/window/devtools shortcuts while keeping essay typing safe', () => {
   const newTab = inspectExamShortcut({ key: 't', ctrlKey: true });
   assert.equal(newTab.blocked, true);
   assert.equal(newTab.countsAsViolation, true);
@@ -97,9 +101,14 @@ test('inspectExamShortcut blocks and flags tab/window/devtools shortcuts', () =>
   assert.equal(copy.blocked, true);
   assert.equal(copy.countsAsViolation, false);
 
-  const normalTyping = inspectExamShortcut({ key: 'a' });
+  const normalTyping = inspectExamShortcut({ key: 'a', isTextInput: true });
   assert.equal(normalTyping.blocked, false);
   assert.equal(normalTyping.countsAsViolation, false);
+
+  // AltGr international character typing inside essay textarea must never trigger violation
+  const altGrTyping = inspectExamShortcut({ key: '@', ctrlKey: true, altKey: true, isTextInput: true });
+  assert.equal(altGrTyping.blocked, false);
+  assert.equal(altGrTyping.countsAsViolation, false);
 });
 
 test('isCheatingStatus detects cheating across status, flag, and violation count', () => {
@@ -179,7 +188,7 @@ test('classifyMobileVisibilityReturn ignores phone sleep/screen-off but flags ac
   assert.equal(quickPeek.isScreenSleep, false);
 });
 
-test('isSuspiciousMobileSplitScreen catches split-screen while allowing rotation and essay keyboard', () => {
+test('isSuspiciousMobileSplitScreen catches split-screen while allowing rotation and essay keyboard/grace window', () => {
   // Portrait -> Landscape rotation is allowed
   assert.equal(
     isSuspiciousMobileSplitScreen({
@@ -204,6 +213,19 @@ test('isSuspiciousMobileSplitScreen catches split-screen while allowing rotation
     false
   );
 
+  // Keyboard closing / IME animation right after essay blur (within grace window) is allowed
+  assert.equal(
+    isSuspiciousMobileSplitScreen({
+      initialWidth: 390,
+      initialHeight: 844,
+      currentWidth: 390,
+      currentHeight: 430,
+      isTextInputFocused: false,
+      isEssayInteracting: true
+    }),
+    false
+  );
+
   // Vertical split-screen (not typing in essay) is flagged
   assert.equal(
     isSuspiciousMobileSplitScreen({
@@ -211,9 +233,53 @@ test('isSuspiciousMobileSplitScreen catches split-screen while allowing rotation
       initialHeight: 844,
       currentWidth: 390,
       currentHeight: 420,
-      isTextInputFocused: false
+      isTextInputFocused: false,
+      isEssayInteracting: false
     }),
     true
   );
 });
+
+test('shouldIgnoreSecurityEventDuringEssay exempts active essay focus and brief post-blur keyboard retraction window', () => {
+  assert.equal(isEditableElementTag('TEXTAREA'), true);
+  assert.equal(isEditableElementTag('input'), true);
+  assert.equal(isEditableElementTag('DIV'), false);
+
+  assert.equal(isTextEntryElement({ tagName: 'TEXTAREA' }), true);
+  assert.equal(isTextEntryElement({ tagName: 'INPUT', type: 'text' }), true);
+  assert.equal(isTextEntryElement({ tagName: 'INPUT', type: 'radio' }), false);
+  assert.equal(isTextEntryElement({ tagName: 'INPUT', type: 'checkbox' }), false);
+  assert.equal(isTextEntryElement({ tagName: 'DIV' }), false);
+
+  // Actively focused in essay textarea -> always exempted
+  assert.equal(
+    shouldIgnoreSecurityEventDuringEssay({
+      isEssayFocused: true,
+      lastEssayInteractionAt: 0,
+      now: 10_000
+    }),
+    true
+  );
+
+  // Blurred 1.5s ago while Android soft keyboard retracts -> exempted within grace window
+  assert.equal(
+    shouldIgnoreSecurityEventDuringEssay({
+      isEssayFocused: false,
+      lastEssayInteractionAt: 10_000,
+      now: 11_500
+    }),
+    true
+  );
+
+  // Blurred long ago (past grace window) -> normal anti-cheat resumes
+  assert.equal(
+    shouldIgnoreSecurityEventDuringEssay({
+      isEssayFocused: false,
+      lastEssayInteractionAt: 10_000,
+      now: 10_000 + ESSAY_INTERACTION_GRACE_MS + 500
+    }),
+    false
+  );
+});
+
 

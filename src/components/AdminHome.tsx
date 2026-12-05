@@ -9,14 +9,43 @@ import {
   UserCheck, UserX, CheckCircle2, PenTool
 } from 'lucide-react';
 import { formatTime } from '../lib/utils';
+import { safeCopyText } from '../lib/browserCompat';
+import { isTokenFeatureEnabled } from '../lib/tokenSettings';
 import { motion } from 'motion/react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 
 export function AdminHome() {
-  const { user } = useApp();
+  const { user, settings, refreshSettings } = useApp();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [tokenInfo, setTokenInfo] = useState({ token: '------', expiry: 0 });
   const [timeLeft, setTimeLeft] = useState(0);
+  const [togglingToken, setTogglingToken] = useState(false);
+
+  const tokenEnabled = isTokenFeatureEnabled(settings);
+
+  const handleToggleToken = async () => {
+    if (togglingToken) return;
+    const nextValue = !tokenEnabled;
+    setTogglingToken(true);
+    try {
+      const res = await api.call('set_fitur_token', { fitur_token: nextValue });
+      if (res.success) {
+        await refreshSettings();
+        toast(
+          nextValue
+            ? 'Token Login Siswa DIAKTIFKAN.'
+            : 'Token Login Siswa DINONAKTIFKAN. Semua siswa dapat login tanpa token.',
+          'success'
+        );
+      } else {
+        toast('Gagal mengubah status token: ' + res.message, 'error');
+      }
+    } catch (e: any) {
+      toast('Error: ' + e.message, 'error');
+    } finally {
+      setTogglingToken(false);
+    }
+  };
 
   const fetchStats = async () => {
     const res = await api.call('get_dashboard_stats');
@@ -40,9 +69,9 @@ export function AdminHome() {
     }
   };
 
-  const copyToken = () => {
-    navigator.clipboard.writeText(tokenInfo.token);
-    toast('Token disalin ke clipboard!', 'info');
+  const copyToken = async () => {
+    const copied = await safeCopyText(tokenInfo.token);
+    toast(copied ? 'Token disalin ke clipboard!' : 'Silakan salin token secara manual.', copied ? 'info' : 'warning');
   };
 
   useEffect(() => {
@@ -87,31 +116,73 @@ export function AdminHome() {
           </p>
         </div>
 
-        <div className="bg-white rounded-[2rem] p-8 text-slate-900 relative overflow-hidden flex flex-col justify-center items-center text-center border border-slate-200 group">
-          <p className="text-violet-400 font-medium uppercase text-xs mb-2 tracking-widest relative z-10 flex items-center justify-center gap-1.5">
-            <Shield className="w-4 h-4" /> Token Keamanan Ujian
-          </p>
-          
-          <div className="flex items-center justify-center gap-4 relative z-10 mb-6 mt-2">
-            <div className="text-4xl sm:text-5xl font-light font-mono tracking-widest text-slate-900 cursor-pointer select-all">
-              {tokenInfo.token}
+        <div className="bg-white rounded-[2rem] p-7 text-slate-900 relative overflow-hidden flex flex-col justify-center items-center text-center border border-slate-200 group">
+          <div className="w-full flex items-center justify-between gap-2 mb-3 relative z-10">
+            <p className="text-violet-500 font-semibold uppercase text-[11px] tracking-widest flex items-center gap-1.5">
+              <Shield className="w-4 h-4 shrink-0" /> Token Ujian
+            </p>
+            <div className="flex items-center gap-2">
+              <span
+                className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                  tokenEnabled
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-slate-100 text-slate-500 border-slate-200'
+                }`}
+              >
+                {tokenEnabled ? 'ON' : 'OFF'}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={tokenEnabled}
+                aria-label="Toggle Token Login Siswa"
+                data-testid="dashboard-toggle-token"
+                disabled={togglingToken}
+                onClick={handleToggleToken}
+                className={`w-11 h-6 flex items-center rounded-full p-1 shrink-0 transition-colors cursor-pointer disabled:opacity-60 ${
+                  tokenEnabled ? 'bg-emerald-500' : 'bg-slate-300'
+                }`}
+              >
+                <div
+                  className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${
+                    tokenEnabled ? 'transform translate-x-5' : ''
+                  }`}
+                />
+              </button>
             </div>
-            <button onClick={copyToken} className="bg-slate-100 hover:bg-slate-200 text-slate-700 w-10 h-10 rounded-full flex items-center justify-center btn-touch shadow-sm shrink-0" title="Salin Token">
-              <Copy className="w-4 h-4" />
-            </button>
           </div>
 
-          <div className="bg-slate-50 border border-slate-200 px-5 py-3 rounded-2xl w-full relative z-10 flex justify-between items-center group-hover:bg-white smooth-transition">
-            <div className="text-left">
-              <p className="text-[10px] text-slate-500 uppercase tracking-widest mb-1">Masa Berlaku</p>
-              <div className="text-xl font-light font-mono text-violet-600 leading-none">
-                {timeLeft > 0 ? formatTime(timeLeft) : '00:00'}
+          {tokenEnabled ? (
+            <>
+              <div className="flex items-center justify-center gap-4 relative z-10 mb-5 mt-1">
+                <div className="text-4xl sm:text-5xl font-light font-mono tracking-widest text-slate-900 cursor-pointer select-all">
+                  {tokenInfo.token}
+                </div>
+                <button onClick={copyToken} className="bg-slate-100 hover:bg-slate-200 text-slate-700 w-10 h-10 rounded-full flex items-center justify-center btn-touch shadow-sm shrink-0" title="Salin Token">
+                  <Copy className="w-4 h-4" />
+                </button>
               </div>
+
+              <div className="bg-slate-50 border border-slate-200 px-5 py-3 rounded-2xl w-full relative z-10 flex justify-between items-center group-hover:bg-white smooth-transition">
+                <div className="text-left">
+                  <p className="text-[10px] text-slate-500 uppercase tracking-widest mb-1">Masa Berlaku</p>
+                  <div className="text-xl font-light font-mono text-violet-600 leading-none">
+                    {timeLeft > 0 ? formatTime(timeLeft) : '00:00'}
+                  </div>
+                </div>
+                <button onClick={forceRefreshToken} className="bg-slate-100 w-10 h-10 rounded-full flex items-center justify-center hover:bg-slate-200 btn-touch text-slate-700" title="Buat Token Baru">
+                  <RefreshCw className="w-4 h-4" />
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-5 my-2 relative z-10 text-center">
+              <p className="text-sm font-bold text-slate-700 mb-1">Permintaan Token Nonaktif</p>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Seluruh siswa dapat langsung login menggunakan username dan password tanpa token.
+              </p>
             </div>
-            <button onClick={forceRefreshToken} className="bg-slate-100 w-10 h-10 rounded-full flex items-center justify-center hover:bg-slate-200 btn-touch text-slate-700">
-              <RefreshCw className="w-4 h-4" />
-            </button>
-          </div>
+          )}
         </div>
       </div>
 

@@ -1,13 +1,20 @@
 import { User, Ujian, Settings, Soal, DashboardStats } from '../types';
 import { db, auth } from './firebase';
-import { collection, doc, deleteDoc, getDocs, getDoc, setDoc, updateDoc, writeBatch, query, where, onSnapshot, orderBy } from 'firebase/firestore';
+import { collection, doc, deleteDoc, getDocs, getDoc, getDocFromServer, setDoc, updateDoc, writeBatch, query, where, onSnapshot, orderBy } from 'firebase/firestore';
 import { gradeObjectiveAnswers, JenisSoal } from './questionTypes';
 import { computeDashboardStats, makeProgresDocId, normalizeId } from './examMonitoring';
 import {
   buildForceFinishPayloads,
+  buildReopenExamPayload,
   isForceFinishedStatus,
   STATUS_DIPAKSA_SELESAI
 } from './forceFinish';
+import {
+  isTokenFeatureEnabled,
+  shouldRequireStudentToken,
+  evaluateTokenVerification,
+  sanitizeSettingsPayload
+} from './tokenSettings';
 
 const dPDF = 'data:application/pdf;base64,JVBERi0xLjcKCjEgMCBvYmogICUgZW50cnkgcG9pbnQKPDwKICAvVHlwZSAvQ2F0YWxvZwogIC9QYWdlcyAyIDAgUgo+PgplbmRvYmoKCjIgMCBvYmoKPDwKICAvVHlwZSAvUGFnZXMKICAvTWVkaWFCb3ggWyAwIDAgMjAwIDIwMCBdCiAgL0NvdW50IDEKICAvS2lkcyBbIDMgMCBSIF0KPj4KZW5kb2JqCgozIDAgb2JqCjw8CiAgL1R5cGUgL1BhZ2UKICAvUGFyZW50IDIgMCBSCiAgL1Jlc291cmNlcyA8PAogICAgL0ZvbnQgPDwKICAgICAgL0YxIDQgMCBSCgogICAgPj4KICA+PgogIC9Db250ZW50cyA1IDAgUgo+PgplbmRvYmoKCjQgMCBvYmoKPDwKICAvVHlwZSAvRm9udAogIC9TdWJ0eXBlIC9UeXBlMQogIC9CYXNlRm9udCAvVGltZXMtUm9tYW4KPj4KZW5kb2JqCgo1IDAgb2JqICAlIHBhZ2UgY29udGVudAo8PAogIC9MZW5ndGggNDQKPj4Kc3RyZWFtCkJUCjcwIDUwIFRECi9GMSAxMiBUZgooSGVsbG8sIHdvcmxkISkgVGoKRVQKZW5kc3RyZWFtCmVuZG9iagoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDEwIDAwMDAwIG4gCjAwMDAwMDAwNjggMDAwMDAgbiAKMDAwMDAwMDE2NyAwMDAwMCBuIAowMDAwMDAwMjk2IDAwMDAwIG4gCjAwMDAwMDAzODQgMDAwMDAgbiAKdHJhaWxlcgo8PAogIC9TaXplIDYKICAvUk9PVCAxIDAgUgo+PgpzdGFydHhyZWYKNDc5CiUlRU9GCg==';
 const pastTimeStr = new Date(Date.now() - 3600000).toISOString().slice(0, 16);
@@ -89,6 +96,25 @@ class FirestoreAPI {
     return 0;
   }
 
+  /**
+   * Reads `settings/global` directly from the Firestore server so student login and
+   * token verification NEVER rely on stale client cache after Admin toggles token ON/OFF.
+   */
+  private async fetchFreshGlobalSettings(): Promise<Settings | null> {
+    const ref = doc(db, 'settings', 'global');
+    try {
+      const serverSnap = await getDocFromServer(ref);
+      return serverSnap.exists() ? (serverSnap.data() as Settings) : null;
+    } catch {
+      try {
+        const cachedSnap = await getDoc(ref);
+        return cachedSnap.exists() ? (cachedSnap.data() as Settings) : null;
+      } catch {
+        return null;
+      }
+    }
+  }
+
   async subscribe(action: string, payload: any, cb: (data: any)=>void) {
     await ensureSeeded();
     let colName = '';
@@ -149,12 +175,51 @@ class FirestoreAPI {
     }
     
     if (action === 'get_ujian_siswa') {
-      const unsub = onSnapshot(collection(db, 'ujian'), async () => {
-         // whenever ujian changes, refetch all
-         const res = await this.call('get_ujian_siswa', payload);
-         cb(res.data);
-      }, (err) => console.warn("Snapshot error (ujian_siswa):", err));
-      return unsub;
+      const sId = normalizeId(payload?.id_siswa);
+      let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+      const triggerRefresh = () => {
+        if (refreshTimer !== null) clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(async () => {
+          const res = await this.call('get_ujian_siswa', payload);
+          cb(res.data);
+        }, 80);
+      };
+
+      const unsubs: Array<() => void> = [
+        onSnapshot(collection(db, 'ujian'), triggerRefresh, (err) =>
+          console.warn('Snapshot error (ujian_siswa/ujian):', err)
+        )
+      ];
+
+      if (sId) {
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'progres'), where('id_siswa', '==', sId)),
+            triggerRefresh,
+            (err) => console.warn('Snapshot error (ujian_siswa/progres):', err)
+          ),
+          onSnapshot(
+            query(collection(db, 'nilai'), where('id_siswa', '==', sId)),
+            triggerRefresh,
+            (err) => console.warn('Snapshot error (ujian_siswa/nilai):', err)
+          )
+        );
+      }
+
+      return () => {
+        if (refreshTimer !== null) clearTimeout(refreshTimer);
+        unsubs.forEach((u) => u());
+      };
+    }
+
+    if (action === 'get_settings') {
+      return onSnapshot(
+        doc(db, 'settings', 'global'),
+        (snap) => {
+          cb(snap.exists() ? (snap.data() as Settings) : mockSettings);
+        },
+        (err) => console.warn('Snapshot error (settings):', err)
+      );
     }
 
     // fallback
@@ -167,13 +232,26 @@ class FirestoreAPI {
     
     try {
       switch (action) {
-      case 'get_settings': 
-        const setDocData = await getDoc(doc(db, 'settings', 'global'));
-        return { success: true, data: setDocData.exists() ? setDocData.data() as Settings : mockSettings };
+      case 'get_settings': {
+        const freshSettings = await this.fetchFreshGlobalSettings();
+        return { success: true, data: freshSettings || mockSettings };
+      }
         
-      case 'save_settings':
-        await updateDoc(doc(db, 'settings', 'global'), payload);
+      case 'save_settings': {
+        const cleanPayload = sanitizeSettingsPayload(payload);
+        await setDoc(doc(db, 'settings', 'global'), { ...cleanPayload, updatedAt: Date.now() }, { merge: true });
         return { success: true, message: 'Settings saved' };
+      }
+
+      case 'set_fitur_token': {
+        const enabled = isTokenFeatureEnabled({ fitur_token: payload.fitur_token });
+        await setDoc(
+          doc(db, 'settings', 'global'),
+          { fitur_token: enabled, updatedAt: Date.now() },
+          { merge: true }
+        );
+        return { success: true, data: { fitur_token: enabled } };
+      }
 
       case 'get_kartu_settings': {
         const kartuSnap = await getDoc(doc(db, 'settings', 'kartu_ujian'));
@@ -245,31 +323,43 @@ class FirestoreAPI {
         const usernameNum = Number(usernameStr);
         const usernamesToTry = isNaN(usernameNum) ? [usernameStr] : [usernameStr, usernameNum];
 
+        const finalizeStudentLogin = async (studentUser: any) => {
+          const freshSettings = await this.fetchFreshGlobalSettings();
+          const requireToken = shouldRequireStudentToken({
+            role: studentUser.role || 'Siswa',
+            settings: freshSettings
+          });
+          if (requireToken) {
+            return { success: true, require_token: true, temp_data: studentUser };
+          }
+          return { success: true, data: studentUser };
+        };
+
         const uSnap = await getDocs(query(collection(db, 'users'), where('username', 'in', usernamesToTry)));
         if (!uSnap.empty) {
           const matchedUser = uSnap.docs.find(d => String(d.data().password || '').trim() === passwordStr);
           if (matchedUser) {
             const u: any = { id: matchedUser.id, ...matchedUser.data() };
-            if (u.role === 'Siswa') {
+            if (String(u.role || '').trim().toLowerCase() === 'siswa') {
               const sSnap = await getDocs(query(collection(db, 'siswa'), where('username', 'in', usernamesToTry)));
               if (!sSnap.empty) {
                 const s: any = sSnap.docs[0].data();
                 const canonicalStudentId = sSnap.docs[0].id;
-                const setDocData = await getDoc(doc(db, 'settings', 'global'));
-                const settingsData = setDocData.exists() ? (setDocData.data() as Settings) : null;
-                const isTokenRequired = !settingsData || settingsData.fitur_token !== false;
                 const studentUser = {
                   ...u,
+                  role: 'Siswa',
                   id: canonicalStudentId,
                   id_siswa: canonicalStudentId,
                   id_kelas: normalizeId(s.id_kelas)
                 };
-                if (isTokenRequired) {
-                  return { success: true, require_token: true, temp_data: studentUser };
-                } else {
-                  return { success: true, data: studentUser };
-                }
+                return await finalizeStudentLogin(studentUser);
               }
+              return await finalizeStudentLogin({
+                ...u,
+                role: 'Siswa',
+                id_siswa: u.id_siswa || u.id,
+                id_kelas: normalizeId(u.id_kelas)
+              });
             }
             if (u.role === 'Pengawas') {
               const gSnap = await getDocs(query(collection(db, 'guru'), where('username', 'in', usernamesToTry)));
@@ -298,9 +388,6 @@ class FirestoreAPI {
           const matchedSiswa = sSnap.docs.find(d => String(d.data().password || '').trim() === passwordStr);
           if (matchedSiswa) {
             const s = { ...matchedSiswa.data(), id: matchedSiswa.id } as any;
-            const setDocData = await getDoc(doc(db, 'settings', 'global'));
-            const settingsData = setDocData.exists() ? (setDocData.data() as Settings) : null;
-            const isTokenRequired = !settingsData || settingsData.fitur_token !== false;
             const studentUser = {
               id: matchedSiswa.id,
               username: s.username,
@@ -309,11 +396,7 @@ class FirestoreAPI {
               id_siswa: matchedSiswa.id,
               id_kelas: normalizeId(s.id_kelas)
             };
-            if (isTokenRequired) {
-              return { success: true, require_token: true, temp_data: studentUser };
-            } else {
-              return { success: true, data: studentUser };
-            }
+            return await finalizeStudentLogin(studentUser);
           }
         }
 
@@ -321,14 +404,16 @@ class FirestoreAPI {
       }
       
       case 'verify_token': {
-        const tkSetDoc = await getDoc(doc(db, 'settings', 'global'));
-        if (tkSetDoc.exists()) {
-          const data = tkSetDoc.data();
-          if (payload.token === data.current_token && Date.now() < data.token_expiry) {
-            return { success: true, data: payload.temp_data };
-          }
+        const freshSettings = await this.fetchFreshGlobalSettings();
+        const verification = evaluateTokenVerification({
+          inputToken: payload.token,
+          settings: freshSettings,
+          now: Date.now()
+        });
+        if (verification.valid) {
+          return { success: true, data: payload.temp_data };
         }
-        return { success: false, message: 'Token Salah atau Kedaluwarsa!' };
+        return { success: false, message: verification.message || 'Token Salah atau Kedaluwarsa!' };
       }
       
       case 'get_active_token': {
@@ -599,6 +684,62 @@ class FirestoreAPI {
             status: forceResult.finalStatus,
             terjawab: forceResult.terjawab,
             nilai_asli: forceResult.nilaiAsli
+          }
+        };
+      }
+
+      case 'buka_akses_ujian': {
+        const uId = normalizeId(payload.id_ujian);
+        const sId = normalizeId(payload.id_siswa);
+        if (!uId || !sId) {
+          return { success: false, message: 'ID ujian atau siswa tidak valid.' };
+        }
+
+        const [progQ, nilaiQ, ujianDoc] = await Promise.all([
+          getDocs(query(collection(db, 'progres'), where('id_ujian', '==', uId), where('id_siswa', '==', sId))),
+          getDocs(query(collection(db, 'nilai'), where('id_ujian', '==', uId), where('id_siswa', '==', sId))),
+          getDoc(doc(db, 'ujian', uId))
+        ]);
+
+        const progresDocsData = progQ.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const nilaiDocsData = nilaiQ.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const ujianData = ujianDoc.exists() ? ujianDoc.data() : null;
+
+        const reopenResult = buildReopenExamPayload({
+          idUjian: uId,
+          idSiswa: sId,
+          ujianData,
+          progresDocs: progresDocsData,
+          nilaiDocs: nilaiDocsData,
+          now: Date.now()
+        });
+
+        // 1. Write restored `progres` FIRST with all preserved answers & clean status before deleting locked `nilai`
+        if (!progQ.empty) {
+          await Promise.all(
+            progQ.docs.map((d) =>
+              updateDoc(doc(db, 'progres', d.id), reopenResult.progresRestorePayload)
+            )
+          );
+        } else {
+          await setDoc(
+            doc(db, 'progres', makeProgresDocId(uId, sId)),
+            reopenResult.progresRestorePayload,
+            { merge: true }
+          );
+        }
+
+        // 2. Delete cheating-locked `nilai` doc(s) so student can re-enter and continue without losing answers
+        if (!nilaiQ.empty) {
+          await Promise.all(nilaiQ.docs.map((d) => deleteDoc(doc(db, 'nilai', d.id))));
+        }
+
+        return {
+          success: true,
+          data: {
+            status: 'Sedang Mengerjakan',
+            terjawab: reopenResult.terjawab,
+            total_soal: reopenResult.totalSoal
           }
         };
       }

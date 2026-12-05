@@ -109,7 +109,7 @@ export function Dashboard() {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.6 }}
-      className="flex h-screen overflow-hidden bg-slate-50 print:block print:h-auto print:overflow-visible print:bg-white"
+      className="flex app-screen overflow-hidden bg-slate-50 print:block print:h-auto print:overflow-visible print:bg-white"
     >
       
       {/* Mobile Sidebar Overlay */}
@@ -137,7 +137,7 @@ export function Dashboard() {
             </div>
             <span className="font-bold text-2xl text-slate-900 tracking-tight">CBT SMART APP</span>
           </div>
-          <button onClick={toggleSidebar} className="md:hidden text-slate-500 hover:text-slate-900 bg-white border border-slate-200 w-8 h-8 rounded-full flex items-center justify-center">
+          <button type="button" onClick={toggleSidebar} aria-label="Tutup menu navigasi" className="md:hidden text-slate-500 hover:text-slate-900 bg-white border border-slate-200 w-8 h-8 rounded-full flex items-center justify-center">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -145,7 +145,10 @@ export function Dashboard() {
         <div className="px-5 py-3 mx-4 my-2 rounded-[1.5rem] bg-white border border-slate-200 flex items-center gap-3 shrink-0">
           <img 
             src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(user?.nama || 'User')}&backgroundColor=4f46e5`} 
-            alt="Avatar" 
+            alt="Avatar"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+            }}
             className="w-10 h-10 rounded-full border-2 border-violet-500 object-cover shrink-0 bg-slate-100"
           />
           <div className="flex-1 min-w-0">
@@ -200,7 +203,7 @@ export function Dashboard() {
       <main className="flex-1 flex flex-col h-full relative overflow-hidden bg-slate-50 print:block print:h-auto print:overflow-visible print:bg-white">
         <header className="px-6 py-4 flex justify-between items-center z-30 sticky top-0 shrink-0 h-16 print:hidden">
           <div className="flex items-center gap-4">
-            <button onClick={toggleSidebar} className="md:hidden text-slate-500 hover:text-slate-900 bg-white border border-slate-200 w-10 h-10 rounded-full flex items-center justify-center">
+            <button type="button" onClick={toggleSidebar} aria-label="Buka menu navigasi" className="md:hidden text-slate-500 hover:text-slate-900 bg-white border border-slate-200 w-10 h-10 rounded-full flex items-center justify-center">
               <Menu className="w-5 h-5" />
             </button>
             <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight flex items-center capitalize">

@@ -24,7 +24,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    let unsub: (() => void) | null = null;
     refreshSettings();
+    api
+      .subscribe('get_settings', {}, (liveSettings) => {
+        if (liveSettings) setSettings(liveSettings);
+      })
+      .then((u) => {
+        if (typeof u === 'function') unsub = u;
+      })
+      .catch(() => {});
+
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
   }, []);
 
   const login = (u: User) => setUser(u);

@@ -145,9 +145,69 @@ export function classifyMobileVisibilityReturn(
   };
 }
 
+export const ESSAY_INTERACTION_GRACE_MS = 4_000;
+
+/**
+ * Checks whether an element tag name corresponds to a text-entry control (essay textarea or text input).
+ */
+export function isEditableElementTag(tagName?: string | null): boolean {
+  if (!tagName) return false;
+  const upper = String(tagName).toUpperCase();
+  return upper === 'TEXTAREA' || upper === 'INPUT';
+}
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  'radio',
+  'checkbox',
+  'button',
+  'submit',
+  'reset',
+  'file',
+  'range',
+  'color',
+  'hidden',
+  'image'
+]);
+
+/**
+ * Checks whether a DOM element is an actual text-entry control (essay textarea or text input),
+ * excluding radio/checkbox controls used by PG / PG Kompleks questions.
+ */
+export function isTextEntryElement(
+  el?: { tagName?: string | null; type?: string | null } | null
+): boolean {
+  if (!el || !el.tagName) return false;
+  const upper = String(el.tagName).toUpperCase();
+  if (upper === 'TEXTAREA') return true;
+  if (upper === 'INPUT') {
+    const inputType = String(el.type || 'text').toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(inputType);
+  }
+  return false;
+}
+
+/**
+ * Determines whether a transient browser security event (fullscreen exit, viewport resize,
+ * IME/keyboard blur) should be ignored because the student is actively typing or just finished
+ * interacting with an essay textarea.
+ */
+export function shouldIgnoreSecurityEventDuringEssay(params: {
+  isEssayFocused: boolean;
+  lastEssayInteractionAt: number;
+  now: number;
+  graceMs?: number;
+}): boolean {
+  if (params.isEssayFocused) return true;
+  const graceMs = params.graceMs ?? ESSAY_INTERACTION_GRACE_MS;
+  if (params.lastEssayInteractionAt > 0 && params.now - params.lastEssayInteractionAt <= graceMs) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Detects split-screen / floating window resizing on mobile while ignoring
- * normal orientation flips and virtual keyboard appearance on text inputs.
+ * normal orientation flips and virtual keyboard appearance/retraction on essay inputs.
  */
 export function isSuspiciousMobileSplitScreen(params: {
   initialWidth: number;
@@ -155,9 +215,22 @@ export function isSuspiciousMobileSplitScreen(params: {
   currentWidth: number;
   currentHeight: number;
   isTextInputFocused: boolean;
+  isEssayInteracting?: boolean;
 }): boolean {
-  const { initialWidth, initialHeight, currentWidth, currentHeight, isTextInputFocused } = params;
+  const {
+    initialWidth,
+    initialHeight,
+    currentWidth,
+    currentHeight,
+    isTextInputFocused,
+    isEssayInteracting
+  } = params;
   if (initialWidth <= 0 || initialHeight <= 0 || currentWidth <= 0 || currentHeight <= 0) {
+    return false;
+  }
+
+  // Never flag split-screen while student is interacting with an essay textarea / soft keyboard
+  if (isTextInputFocused || isEssayInteracting) {
     return false;
   }
 
@@ -177,7 +250,7 @@ export function isSuspiciousMobileSplitScreen(params: {
   }
 
   // Vertical split-screen (height shrinks dramatically without typing in a textarea/input)
-  if (!isTextInputFocused && heightRatio < 0.65) {
+  if (heightRatio < 0.65) {
     return true;
   }
 
@@ -190,6 +263,7 @@ export interface ShortcutKeyLike {
   metaKey?: boolean;
   altKey?: boolean;
   shiftKey?: boolean;
+  isTextInput?: boolean;
 }
 
 export interface BlockedShortcutResult {
@@ -201,9 +275,15 @@ export interface BlockedShortcutResult {
 /**
  * Inspects keyboard combinations during an active exam.
  * Blocks new-tab/new-window/close-tab/DevTools/copy-paste shortcuts and flags tab/window attempts as violations.
+ * Preserves international AltGr character typing inside essay inputs.
  */
 export function inspectExamShortcut(e: ShortcutKeyLike): BlockedShortcutResult {
   const key = (e.key || '').toLowerCase();
+  const isAltGr = Boolean(e.ctrlKey && e.altKey);
+  if (e.isTextInput && isAltGr) {
+    return { blocked: false, countsAsViolation: false, reason: '' };
+  }
+
   const mod = Boolean(e.ctrlKey || e.metaKey);
 
   // New tab, new window, reopen closed tab, switch tab

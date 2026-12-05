@@ -16,8 +16,16 @@
 }
 
 @layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
   body, html {
     @apply m-0 p-0 w-full h-full font-sans bg-slate-50 text-slate-900 selection:bg-violet-500/30 selection:text-violet-900;
+  }
+  button, a, input, select, textarea {
+    touch-action: manipulation;
   }
   h1, h2, h3, h4, h5, h6 {
     @apply font-display tracking-tight;
@@ -25,11 +33,29 @@
 }
 
 @layer components {
+  .app-screen {
+    height: 100vh;
+    height: 100dvh;
+  }
+  .app-min-screen {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
   .glass-panel {
-    @apply bg-white/80 backdrop-blur-xl border border-slate-200 shadow-[0_0_30px_rgba(139,92,246,0.03)];
+    background-color: rgba(255, 255, 255, 0.96);
+    @apply bg-white/85 backdrop-blur-xl border border-slate-200 shadow-[0_0_30px_rgba(139,92,246,0.03)];
+    -webkit-backdrop-filter: blur(24px);
   }
   .glass-card {
-    @apply bg-white/90 backdrop-blur-2xl border border-slate-200 shadow-[0_8px_32px_rgba(0,0,0,0.05)] rounded-[2rem];
+    background-color: rgba(255, 255, 255, 0.97);
+    @apply bg-white/92 backdrop-blur-2xl border border-slate-200 shadow-[0_8px_32px_rgba(0,0,0,0.05)] rounded-[2rem];
+    -webkit-backdrop-filter: blur(32px);
+  }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .glass-panel,
+    .glass-card {
+      background-color: #ffffff;
+    }
   }
   
   .btn-touch {

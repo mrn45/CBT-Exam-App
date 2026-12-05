@@ -10,8 +10,11 @@ import {
   isMobileExamDevice,
   classifyMobileVisibilityReturn,
   isSuspiciousMobileSplitScreen,
+  isTextEntryElement,
+  shouldIgnoreSecurityEventDuringEssay,
   MAX_VIOLATION_WARNINGS
 } from '../lib/examSecurity';
+import { mergeSavedAnswers } from '../lib/forceFinish';
 import {
   getQuestionType,
   parseAnswerOptions,
@@ -35,6 +38,15 @@ import {
   Clock
 } from 'lucide-react';
 import localforage from 'localforage';
+import {
+  safeLocalStorageGet,
+  safeLocalStorageSet,
+  safeLocalStorageRemove,
+  enterFullscreenCompat,
+  exitFullscreenCompat,
+  getFullscreenElementCompat,
+  addFullscreenChangeListener
+} from '../lib/browserCompat';
 
 const getEmbedUrl = (url: string) => {
   if (!url) return '';
@@ -60,22 +72,13 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
   const startStorageKey = exam?.id && studentId ? `exam_started_at_${exam.id}_${studentId}` : '';
 
   const [startedAt] = useState<number>(() => {
-    let cached: string | null = null;
-    try {
-      if (startStorageKey) cached = localStorage.getItem(startStorageKey);
-    } catch {
-      // Ignore storage access restrictions
-    }
+    const cached = startStorageKey ? safeLocalStorageGet(startStorageKey) : null;
     const resolved = resolveExamStartTime({
       progresStartedAt: exam.started_at,
       cachedStartedAt: cached,
       now: Date.now()
     });
-    try {
-      if (startStorageKey) localStorage.setItem(startStorageKey, String(resolved));
-    } catch {
-      // Ignore storage write restrictions
-    }
+    if (startStorageKey) safeLocalStorageSet(startStorageKey, String(resolved));
     return resolved;
   });
 
@@ -103,6 +106,8 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
   const [securityWarning, setSecurityWarning] = useState<SecurityWarningState | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const wasFullscreenRef = useRef<boolean>(false);
+  const isEssayFocusedRef = useRef<boolean>(false);
+  const lastEssayInteractionAtRef = useRef<number>(0);
 
   const [unansweredList, setUnansweredList] = useState<number[]>([]);
 
@@ -112,25 +117,11 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
   }, [answers]);
 
   const tryEnterFullscreen = useCallback(() => {
-    try {
-      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
-        document.documentElement.requestFullscreen().catch(() => {
-          // Fullscreen may be blocked by browser policy or iframe; continue smoothly
-        });
-      }
-    } catch {
-      // Ignore if unsupported
-    }
+    enterFullscreenCompat();
   }, []);
 
   const exitFullscreenSafe = useCallback(() => {
-    try {
-      if (document.fullscreenElement && document.exitFullscreen) {
-        document.exitFullscreen().catch(() => {});
-      }
-    } catch {
-      // Ignore
-    }
+    exitFullscreenCompat();
   }, []);
 
   const forceSubmit = useCallback(
@@ -162,10 +153,8 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       });
 
       if (res.success) {
-        localforage.removeItem(`exam_${exam.id}_${studentId}`);
-        try {
-          if (startStorageKey) localStorage.removeItem(startStorageKey);
-        } catch {}
+        localforage.removeItem(`exam_${exam.id}_${studentId}`).catch(() => {});
+        if (startStorageKey) safeLocalStorageRemove(startStorageKey);
         if (isCheating && user) {
           api.call('add_activity_log', {
             id_user: studentId || user.username,
@@ -287,7 +276,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       localforage
         .getItem<Record<string, string>>(key)
         .then(cachedVal => {
-          const mergedAnswers = { ...serverVal, ...(cachedVal || {}) };
+          const mergedAnswers = mergeSavedAnswers(serverVal, cachedVal);
           answersRef.current = mergedAnswers;
           setAnswers(mergedAnswers);
           setAnswersHydrated(true);
@@ -430,6 +419,41 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       lastInteractionAt = Date.now();
     };
 
+    const isInEssayContext = () =>
+      shouldIgnoreSecurityEventDuringEssay({
+        isEssayFocused:
+          isEssayFocusedRef.current ||
+          isTextEntryElement(document.activeElement as HTMLInputElement | null),
+        lastEssayInteractionAt: lastEssayInteractionAtRef.current,
+        now: Date.now()
+      });
+
+    const handleEditableFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLInputElement | null;
+      if (isTextEntryElement(target)) {
+        isEssayFocusedRef.current = true;
+        lastEssayInteractionAtRef.current = Date.now();
+        markUserInteraction();
+      }
+    };
+
+    const handleEditableFocusOut = (e: FocusEvent) => {
+      const target = e.target as HTMLInputElement | null;
+      if (isTextEntryElement(target)) {
+        isEssayFocusedRef.current = false;
+        lastEssayInteractionAtRef.current = Date.now();
+      }
+    };
+
+    const handleEditableInput = (e: Event) => {
+      const target = e.target as HTMLInputElement | null;
+      if (isTextEntryElement(target)) {
+        isEssayFocusedRef.current = true;
+        lastEssayInteractionAtRef.current = Date.now();
+        markUserInteraction();
+      }
+    };
+
     const triggerViolation = (reason: string) => {
       if (isSubmittingRef.current) return;
 
@@ -567,12 +591,17 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
 
     const handleBlur = () => {
       if (isMobile) {
-        // On mobile, screen dim/lock, low-battery popups, and calls trigger blur without cheating;
+        // On mobile, screen dim/lock, soft keyboard, low-battery popups, and calls trigger blur without cheating;
         // genuine tab/app switching is caught via visibilitychange & split-screen detection.
         return;
       }
       setTimeout(() => {
-        if (document.activeElement && document.activeElement.tagName === 'IFRAME') {
+        const activeEl = document.activeElement as HTMLInputElement | null;
+        if (activeEl && activeEl.tagName === 'IFRAME') {
+          return;
+        }
+        // Never flag blur caused by IME/emoji/spellcheck/touch-keyboard popups while answering essays
+        if (!document.hidden && (isTextEntryElement(activeEl) || isInEssayContext())) {
           return;
         }
         if (document.hidden) {
@@ -596,8 +625,8 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
 
     const handleResize = () => {
       if (!isMobile || document.hidden) return;
-      const activeTag = document.activeElement?.tagName;
-      const isTextInputFocused = activeTag === 'TEXTAREA' || activeTag === 'INPUT';
+      const isTextInputFocused = isTextEntryElement(document.activeElement as HTMLInputElement | null);
+      const isEssayInteracting = isInEssayContext();
       const currentWidth = window.innerWidth;
       const currentHeight = window.innerHeight;
 
@@ -616,36 +645,51 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
           initialHeight: baselineHeight,
           currentWidth,
           currentHeight,
-          isTextInputFocused
+          isTextInputFocused,
+          isEssayInteracting
         })
       ) {
         triggerViolation('Terdeteksi menggunakan mode layar terbagi (Split-Screen) saat ujian!');
-      } else if (currentWidth > baselineWidth || currentHeight > baselineHeight) {
+      } else if (!isTextInputFocused && !isEssayInteracting && (currentWidth > baselineWidth || currentHeight > baselineHeight)) {
         baselineWidth = Math.max(baselineWidth, currentWidth);
         baselineHeight = Math.max(baselineHeight, currentHeight);
       }
     };
 
     const handleFullscreenChange = () => {
-      const nowFullscreen = Boolean(document.fullscreenElement);
+      const nowFullscreen = Boolean(getFullscreenElementCompat());
       setIsFullscreen(nowFullscreen);
       if (nowFullscreen) {
         wasFullscreenRef.current = true;
       } else if (wasFullscreenRef.current && !isSubmittingRef.current) {
         // Ignore fullscreen exit caused by mobile screen turning off
         if (isMobile && document.hidden) return;
+        // Ignore fullscreen exit automatically triggered by mobile/tablet soft keyboard when tapping/typing essay
+        if (isInEssayContext()) {
+          wasFullscreenRef.current = false;
+          return;
+        }
         triggerViolation('Terdeteksi keluar dari mode Layar Penuh (Fullscreen) saat ujian!');
       }
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       markUserInteraction();
+      const targetEl = e.target as HTMLInputElement | null;
+      const isTextInput =
+        isTextEntryElement(targetEl) ||
+        isTextEntryElement(document.activeElement as HTMLInputElement | null);
+      if (isTextInput) {
+        isEssayFocusedRef.current = true;
+        lastEssayInteractionAtRef.current = Date.now();
+      }
       const check = inspectExamShortcut({
         key: e.key,
         ctrlKey: e.ctrlKey,
         metaKey: e.metaKey,
         altKey: e.altKey,
-        shiftKey: e.shiftKey
+        shiftKey: e.shiftKey,
+        isTextInput
       });
       if (check.blocked) {
         e.preventDefault();
@@ -659,6 +703,12 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
     };
 
     const handleContextMenu = (e: MouseEvent) => {
+      const targetEl = e.target as HTMLInputElement | null;
+      // Allow normal mobile/desktop cursor placement & typo selection inside essay textarea
+      if (isTextEntryElement(targetEl)) {
+        lastEssayInteractionAtRef.current = Date.now();
+        return;
+      }
       e.preventDefault();
       toast('Klik kanan dinonaktifkan selama ujian berlangsung.', 'warning');
     };
@@ -674,12 +724,15 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       e.returnValue = '';
     };
 
+    const removeFullscreenListeners = addFullscreenChangeListener(handleFullscreenChange);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('freeze', handleFreeze);
+    document.addEventListener('focusin', handleEditableFocusIn, true);
+    document.addEventListener('focusout', handleEditableFocusOut, true);
+    document.addEventListener('input', handleEditableInput, true);
     window.addEventListener('blur', handleBlur);
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('resize', handleResize);
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('touchstart', markUserInteraction, { capture: true, passive: true });
     window.addEventListener('pointerdown', markUserInteraction, { capture: true, passive: true });
@@ -692,12 +745,15 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
 
     return () => {
       stopMobileHeartbeat();
+      removeFullscreenListeners();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('freeze', handleFreeze);
+      document.removeEventListener('focusin', handleEditableFocusIn, true);
+      document.removeEventListener('focusout', handleEditableFocusOut, true);
+      document.removeEventListener('input', handleEditableInput, true);
       window.removeEventListener('blur', handleBlur);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('resize', handleResize);
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('touchstart', markUserInteraction, true);
       window.removeEventListener('pointerdown', markUserInteraction, true);
@@ -778,10 +834,8 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       pelanggaran: violationCountRef.current
     });
     if (res.success) {
-      localforage.removeItem(`exam_${exam.id}_${studentId}`);
-      try {
-        if (startStorageKey) localStorage.removeItem(startStorageKey);
-      } catch {}
+      localforage.removeItem(`exam_${exam.id}_${studentId}`).catch(() => {});
+      if (startStorageKey) safeLocalStorageRemove(startStorageKey);
       exitFullscreenSafe();
       toast('Lembar jawaban berhasil dikumpulkan', 'success');
       onComplete();
@@ -793,7 +847,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-50 flex flex-col lg:flex-row gap-2 lg:gap-4 p-2 lg:p-4 overflow-hidden select-none">
+    <div className="fixed inset-0 app-screen z-50 bg-slate-50 flex flex-col lg:flex-row gap-2 lg:gap-4 p-2 lg:p-4 overflow-hidden select-none">
       {/* PDF View */}
       <div className="w-full h-[45vh] lg:h-auto lg:flex-1 lg:flex-[3] bg-slate-50 rounded-2xl border border-slate-200 shadow-none flex flex-col overflow-hidden shrink-0">
         <div className="bg-white border-b border-slate-200 text-slate-900 px-3 sm:px-4 py-2.5 sm:py-3 flex justify-between items-center gap-2 shrink-0">
@@ -1050,10 +1104,30 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
                   Essay No. {q.nomor}
                 </span>
                 <textarea
-                  className="w-full h-24 sm:h-28 bg-slate-50 border border-slate-200 mt-3 sm:mt-4 p-2.5 sm:p-3 rounded-xl font-medium text-xs sm:text-sm text-slate-700 outline-none focus:border-violet-500 focus:bg-white resize-none custom-scrollbar smooth-transition select-text"
+                  className="w-full h-24 sm:h-28 bg-slate-50 border border-slate-200 mt-3 sm:mt-4 p-2.5 sm:p-3 rounded-xl font-medium text-base sm:text-sm text-slate-700 outline-none focus:border-violet-500 focus:bg-white resize-none custom-scrollbar smooth-transition select-text"
                   placeholder="Ketik jawaban essay di sini..."
                   value={answers[q.id] || ''}
-                  onChange={e => handleAnswer(q.id, e.target.value)}
+                  onTouchStart={() => {
+                    isEssayFocusedRef.current = true;
+                    lastEssayInteractionAtRef.current = Date.now();
+                  }}
+                  onPointerDown={() => {
+                    isEssayFocusedRef.current = true;
+                    lastEssayInteractionAtRef.current = Date.now();
+                  }}
+                  onFocus={() => {
+                    isEssayFocusedRef.current = true;
+                    lastEssayInteractionAtRef.current = Date.now();
+                  }}
+                  onBlur={() => {
+                    isEssayFocusedRef.current = false;
+                    lastEssayInteractionAtRef.current = Date.now();
+                  }}
+                  onChange={e => {
+                    isEssayFocusedRef.current = true;
+                    lastEssayInteractionAtRef.current = Date.now();
+                    handleAnswer(q.id, e.target.value);
+                  }}
                 />
               </div>
             ))}

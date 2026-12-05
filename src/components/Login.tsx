@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { motion } from 'motion/react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/context';
+import { isTokenFeatureEnabled } from '../lib/tokenSettings';
 import { toast } from './ui/Toast';
 import { Eye, EyeOff, Laptop, ArrowRight, ShieldCheck, CheckCircle } from 'lucide-react';
 
@@ -17,6 +18,30 @@ export function Login() {
   const [tempUser, setTempUser] = useState<any>(null);
   const [tokenInput, setTokenInput] = useState('');
 
+  const completeLogin = useCallback(
+    (userData: any, message: string = 'Login berhasil!') => {
+      setShowTokenModal(false);
+      setTempUser(null);
+      setTokenInput('');
+      login(userData);
+      api.call('add_activity_log', {
+        id_user: userData.id_siswa || userData.id || userData.username,
+        nama_user: userData.nama || userData.username,
+        role: userData.role,
+        aktivitas: 'Login ke dalam sistem'
+      });
+      toast(message, 'success');
+    },
+    [login]
+  );
+
+  // If Admin disables token while student is sitting on the token verification prompt, log them straight in
+  useEffect(() => {
+    if (showTokenModal && tempUser && settings && !isTokenFeatureEnabled(settings)) {
+      completeLogin(tempUser, 'Login berhasil! Token tidak diperlukan.');
+    }
+  }, [showTokenModal, tempUser, settings, completeLogin]);
+
   const handleLogin = async (e: any) => {
     e.preventDefault();
     setLoading(true);
@@ -25,16 +50,10 @@ export function Login() {
       if (res.success) {
         if (res.require_token) {
           setTempUser(res.temp_data);
+          setTokenInput('');
           setShowTokenModal(true);
         } else {
-          login(res.data);
-          api.call('add_activity_log', {
-            id_user: res.data.id_siswa || res.data.id || res.data.username,
-            nama_user: res.data.nama || res.data.username,
-            role: res.data.role,
-            aktivitas: 'Login ke dalam sistem'
-          });
-          toast("Login berhasil!", "success");
+          completeLogin(res.data, 'Login berhasil!');
         }
       } else {
         toast(res.message || "Login gagal", "error");
@@ -45,20 +64,13 @@ export function Login() {
   };
 
   const handleVerifyToken = async () => {
-    if (!tokenInput.trim()) return toast("Token kosong!", "warning");
+    const tokenRequiredLocally = !settings || isTokenFeatureEnabled(settings);
+    if (tokenRequiredLocally && !tokenInput.trim()) return toast("Token kosong!", "warning");
     setLoading(true);
     try {
-      const res = await api.call('verify_token', { token: tokenInput.toUpperCase(), temp_data: tempUser });
+      const res = await api.call('verify_token', { token: tokenInput.trim().toUpperCase(), temp_data: tempUser });
       if (res.success) {
-        setShowTokenModal(false);
-        login(res.data);
-        api.call('add_activity_log', {
-          id_user: res.data.id_siswa || res.data.id || res.data.username,
-          nama_user: res.data.nama || res.data.username,
-          role: res.data.role,
-          aktivitas: 'Login ke dalam sistem'
-        });
-        toast("Autentikasi berhasil!", "success");
+        completeLogin(res.data, 'Autentikasi berhasil!');
       } else {
         toast(res.message || "Token Salah!", "error");
       }
@@ -72,7 +84,7 @@ export function Login() {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.8 }}
-      className="flex items-center justify-center min-h-screen bg-slate-50 relative overflow-hidden p-4"
+      className="flex items-center justify-center app-min-screen bg-slate-50 relative overflow-x-hidden p-4 py-8"
     >
       {/* Decorative Background Blobs */}
       <div className="blob bg-fuchsia-400/30 w-96 h-96 rounded-full top-[-10%] left-[-10%] animate-[float_10s_ease-in-out_infinite]" />
@@ -135,9 +147,13 @@ export function Login() {
               <input 
                 type="text" 
                 required
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl focus:bg-white focus:ring-4 focus:ring-violet-500/20 focus:border-violet-500 outline-none font-bold text-sm text-slate-900 hover:border-violet-500 smooth-transition"
+                className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl focus:bg-white focus:ring-4 focus:ring-violet-500/20 focus:border-violet-500 outline-none font-bold text-base sm:text-sm text-slate-900 hover:border-violet-500 smooth-transition"
                 placeholder="Masukkan username"
               />
             </div>
@@ -147,13 +163,15 @@ export function Login() {
                 <input 
                   type={showPassword ? 'text' : 'password'} 
                   required
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 p-3 pr-10 rounded-xl focus:bg-white focus:ring-4 focus:ring-violet-500/20 focus:border-violet-500 outline-none font-bold text-sm text-slate-900 hover:border-violet-500 smooth-transition"
+                  className="w-full bg-slate-50 border border-slate-200 p-3 pr-10 rounded-xl focus:bg-white focus:ring-4 focus:ring-violet-500/20 focus:border-violet-500 outline-none font-bold text-base sm:text-sm text-slate-900 hover:border-violet-500 smooth-transition"
                   placeholder="••••••••"
                 />
                 <button 
                   type="button" 
+                  aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
                   onClick={() => setShowPassword(!showPassword)}
                   className="absolute inset-y-0 right-3 flex items-center text-slate-500 hover:text-violet-500"
                 >

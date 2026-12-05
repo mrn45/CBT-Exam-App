@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react';
 import { useApp } from '../lib/context';
 import { api } from '../lib/api';
+import { isTokenFeatureEnabled } from '../lib/tokenSettings';
 import { toast } from './ui/Toast';
-import { Settings, Save, PlusCircle, Database } from 'lucide-react';
+import { Settings, Save } from 'lucide-react';
 
 export function SettingsView() {
-  const { settings, refreshSettings, user } = useApp();
+  const { settings, refreshSettings } = useApp();
+  const [savingToken, setSavingToken] = useState(false);
   const [formData, setFormData] = useState({ 
     appName: '', 
     adminName: '', 
@@ -15,22 +17,47 @@ export function SettingsView() {
     tampilkan_jawaban_benar: false,
     fitur_token: true
   });
-  
-
 
   useEffect(() => {
     if (settings) {
       setFormData({ 
-        appName: settings.appName, 
-        adminName: settings.adminName, 
-        namaSekolah: settings.namaSekolah,
+        appName: settings.appName || '', 
+        adminName: settings.adminName || '', 
+        namaSekolah: settings.namaSekolah || '',
         logo_instansi: settings.logo_instansi || '',
         fitur_katrol: settings.fitur_katrol !== false,
         tampilkan_jawaban_benar: settings.tampilkan_jawaban_benar === true,
-        fitur_token: settings.fitur_token !== false
+        fitur_token: isTokenFeatureEnabled(settings)
       });
     }
   }, [settings]);
+
+  const handleToggleToken = async () => {
+    if (savingToken) return;
+    const nextValue = !formData.fitur_token;
+    setFormData(prev => ({ ...prev, fitur_token: nextValue }));
+    setSavingToken(true);
+    try {
+      const res = await api.call('set_fitur_token', { fitur_token: nextValue });
+      if (res.success) {
+        await refreshSettings();
+        toast(
+          nextValue
+            ? 'Fungsi Token Siswa DIAKTIFKAN. Siswa wajib memasukkan token saat login.'
+            : 'Fungsi Token Siswa DINONAKTIFKAN. Seluruh siswa dapat login langsung tanpa token.',
+          'success'
+        );
+      } else {
+        setFormData(prev => ({ ...prev, fitur_token: !nextValue }));
+        toast('Gagal mengubah pengaturan token: ' + res.message, 'error');
+      }
+    } catch (e: any) {
+      setFormData(prev => ({ ...prev, fitur_token: !nextValue }));
+      toast('Error: ' + e.message, 'error');
+    } finally {
+      setSavingToken(false);
+    }
+  };
 
   const handleSubmit = async (e: any) => {
     e.preventDefault();
@@ -38,7 +65,7 @@ export function SettingsView() {
       const res = await api.call('save_settings', formData);
       if (res.success) {
         toast("Pengaturan berhasil disimpan.", "success");
-        refreshSettings();
+        await refreshSettings();
       } else {
         toast("Gagal: " + res.message, "error");
       }
@@ -125,17 +152,36 @@ export function SettingsView() {
             </button>
           </div>
 
-          <div className="flex items-center justify-between bg-slate-50 p-4 rounded-2xl border border-slate-100">
-            <div className="pr-4">
-              <p className="text-sm font-semibold text-slate-800">Fungsi Token Siswa</p>
-              <p className="text-xs text-slate-500 mt-0.5">Jika dinonaktifkan, siswa tidak perlu memasukkan token ujian untuk login ke dalam sistem.</p>
+          <div className="flex items-center justify-between bg-slate-50 p-4 rounded-2xl border border-slate-100 gap-4">
+            <div className="pr-2">
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-semibold text-slate-800">Fungsi Token Siswa</p>
+                <span
+                  data-testid="token-status-badge"
+                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                    formData.fitur_token
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-slate-200/80 text-slate-600 border-slate-300'
+                  }`}
+                >
+                  {formData.fitur_token ? 'AKTIF (ON)' : 'NONAKTIF (OFF)'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-1">
+                Perubahan langsung tersimpan otomatis. Jika NONAKTIF (OFF), seluruh siswa dapat langsung login tanpa memasukkan token.
+              </p>
             </div>
             <button
               type="button"
-              onClick={() => setFormData({...formData, fitur_token: !formData.fitur_token})}
-              className={`w-12 h-6 flex items-center rounded-full p-1 shrink-0 transition-colors ${formData.fitur_token ? 'bg-emerald-500' : 'bg-slate-300'}`}
+              role="switch"
+              aria-checked={formData.fitur_token}
+              aria-label="Toggle Fungsi Token Siswa"
+              data-testid="toggle-fitur-token"
+              disabled={savingToken}
+              onClick={handleToggleToken}
+              className={`w-12 h-6 flex items-center rounded-full p-1 shrink-0 transition-colors cursor-pointer disabled:opacity-60 ${formData.fitur_token ? 'bg-emerald-500' : 'bg-slate-300'}`}
             >
-              <div className={`w-4 h-4 bg-white rounded-full transition-transform ${formData.fitur_token ? 'transform translate-x-6' : ''}`} />
+              <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${formData.fitur_token ? 'transform translate-x-6' : ''}`} />
             </button>
           </div>
         </div>
