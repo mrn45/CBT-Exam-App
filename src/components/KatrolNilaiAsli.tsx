@@ -8,8 +8,6 @@ import { toast } from './ui/Toast';
 import { findStudentByAnyId, normalizeId } from '../lib/examMonitoring';
 import { calculateKatrolSempurnaKelas, filterNilaiByClass } from '../lib/katrolNilai';
 
-type KatrolMode = 'massal' | 'individu' | 'katrol_akhir';
-
 export default function KatrolNilaiAsli() {
   const { user } = useApp();
   const [ujianList, setUjianList] = useState<any[]>([]);
@@ -19,11 +17,7 @@ export default function KatrolNilaiAsli() {
   const [selectedKelas, setSelectedKelas] = useState('');
   const [nilaiList, setNilaiList] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
-  const [katrolType, setKatrolType] = useState('tambah'); // 'tambah' or 'persen'
-  const [katrolValue, setKatrolValue] = useState(10);
   const [successMsg, setSuccessMsg] = useState('');
-  const [katrolMode, setKatrolMode] = useState<KatrolMode>('massal');
-  const [editingNilai, setEditingNilai] = useState<Record<string, string>>({});
 
   // State for Katrol Nilai Akhir (Rumus Katrol Nilai Sempurna dalam satu kelas)
   const [targetMinInput, setTargetMinInput] = useState<string>('75');
@@ -164,43 +158,6 @@ export default function KatrolNilaiAsli() {
     [classNilaiList, parsedTargetMin, parsedTargetMax]
   );
 
-  const handleApplyKatrol = async () => {
-    if (scopedNilaiList.length === 0) return;
-    setLoading(true);
-    setSuccessMsg('');
-    try {
-      const promises = scopedNilaiList.map((n) => {
-        let currentAsli = parseInt(n.nilai_asli || 0);
-        let newAsli = currentAsli;
-        if (katrolType === 'tambah') {
-          newAsli += Number(katrolValue);
-        } else if (katrolType === 'persen') {
-          newAsli += Math.round(currentAsli * (Number(katrolValue) / 100));
-        }
-        if (newAsli > 100) newAsli = 100;
-
-        const harian = parseFloat(n.nilai_harian ?? '0');
-        const tugas = parseFloat(n.nilai_tugas ?? '0');
-        const akhir = harian * 0.4 + tugas * 0.2 + newAsli * 0.4;
-        const nilai_katrol = Math.round(akhir);
-
-        return updateDoc(doc(db, 'nilai', n.id), {
-          nilai_asli: newAsli,
-          nilai_katrol
-        });
-      });
-
-      await Promise.all(promises);
-      const msg = `Berhasil mengkatrol nilai asli untuk ${scopedNilaiList.length} peserta.`;
-      setSuccessMsg(msg);
-      toast(msg, 'success');
-      setTimeout(() => setSuccessMsg(''), 5000);
-    } catch (err) {
-      console.error(err);
-      toast('Gagal memproses katrol nilai.', 'error');
-    }
-    setLoading(false);
-  };
 
   const handleApplyKatrolNilaiAkhir = async () => {
     if (!selectedKelas) {
@@ -261,63 +218,29 @@ export default function KatrolNilaiAsli() {
     setLoading(false);
   };
 
-  const handleEditNilai = (id: string, val: string) => {
-    setEditingNilai((prev) => ({ ...prev, [id]: val }));
-  };
-
-  const saveIndividual = async (n: any) => {
-    const valStr = editingNilai[n.id];
-    if (valStr === undefined) return;
-    let newAsli = parseInt(valStr);
-    if (isNaN(newAsli)) return;
-    if (newAsli > 100) newAsli = 100;
-
-    setLoading(true);
-    try {
-      const harian = parseFloat(n.nilai_harian ?? '0');
-      const tugas = parseFloat(n.nilai_tugas ?? '0');
-      const akhir = harian * 0.4 + tugas * 0.2 + newAsli * 0.4;
-      const nilai_katrol = Math.round(akhir);
-
-      await updateDoc(doc(db, 'nilai', n.id), {
-        nilai_asli: newAsli,
-        nilai_katrol
-      });
-      setSuccessMsg('Berhasil memperbarui nilai untuk satu peserta.');
-      toast('Nilai peserta berhasil diperbarui', 'success');
-      setTimeout(() => setSuccessMsg(''), 3000);
-      setEditingNilai((prev) => {
-        const next = { ...prev };
-        delete next[n.id];
-        return next;
-      });
-    } catch (err) {
-      toast('Gagal memproses nilai.', 'error');
-    }
-    setLoading(false);
-  };
 
   const selectedKelasNama =
     kelasList.find((k) => normalizeId(k.id) === normalizeId(selectedKelas))?.nama || selectedKelas;
 
   return (
-    <div className="bg-white rounded-3xl shadow-xl shadow-slate-200/40 border border-slate-100 overflow-hidden w-full max-w-6xl">
-      <div className="bg-gradient-to-r from-emerald-600 to-teal-600 px-8 py-6 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-black flex items-center gap-3">
-            <Scale className="w-7 h-7" />
-            Penyesuaian Nilai
+    <div className="bg-white rounded-3xl shadow-xl shadow-slate-200/40 border border-slate-100 overflow-hidden w-full max-w-6xl min-w-0">
+      <div className="bg-gradient-to-r from-emerald-600 to-teal-600 px-4 sm:px-8 py-5 sm:py-6 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="text-xl sm:text-2xl font-black flex items-center gap-2.5 sm:gap-3">
+            <Scale className="w-6 h-6 sm:w-7 sm:h-7 shrink-0" />
+            <span>Penyesuaian Nilai</span>
           </h2>
-          <p className="text-emerald-100 font-medium text-sm mt-1">
-            Penyesuaian nilai ujian atau katrol nilai akhir sempurna per kelas
+          <p className="text-emerald-100 font-medium text-xs sm:text-sm mt-1">
+            Katrol nilai akhir sempurna per kelas
           </p>
         </div>
 
-        <div className="flex bg-white/10 p-1.5 rounded-xl border border-white/20">
+        <div className="flex bg-white/10 p-1.5 rounded-xl border border-white/20 w-full md:w-auto">
           <select
+            aria-label="Pilih Ujian"
             value={selectedUjian}
             onChange={(e) => setSelectedUjian(e.target.value)}
-            className="bg-transparent text-white font-bold outline-none px-4 py-2 cursor-pointer w-full md:w-auto appearance-none"
+            className="bg-transparent text-white text-sm font-bold outline-none px-3.5 py-2 cursor-pointer w-full md:w-auto"
           >
             <option value="" className="text-slate-800">
               -- Pilih Ujian --
@@ -331,110 +254,23 @@ export default function KatrolNilaiAsli() {
         </div>
       </div>
 
-      <div className="p-6 md:p-8 bg-slate-50/50 min-h-[500px]">
+      <div className="p-4 sm:p-6 md:p-8 bg-slate-50/50 min-h-[420px] sm:min-h-[500px]">
         {!selectedUjian ? (
-          <div className="text-center py-20 bg-white rounded-2xl border border-slate-200">
-            <Scale className="w-16 h-16 text-slate-300 mx-auto mb-4" />
-            <p className="text-slate-500 font-bold">
+          <div className="text-center py-14 sm:py-20 px-4 bg-white rounded-2xl border border-slate-200">
+            <Scale className="w-14 h-14 sm:w-16 sm:h-16 text-slate-300 mx-auto mb-3 sm:mb-4" />
+            <p className="text-slate-500 font-bold text-sm sm:text-base">
               Silahkan pilih ujian di atas untuk menyesuaikan nilai.
             </p>
           </div>
         ) : scopedNilaiList.length === 0 ? (
-          <div className="text-center py-20 bg-white rounded-2xl border border-slate-200">
-            <AlertCircle className="w-16 h-16 text-slate-300 mx-auto mb-3" />
-            <p className="text-slate-500 font-bold">Belum ada nilai untuk ujian ini.</p>
+          <div className="text-center py-14 sm:py-20 px-4 bg-white rounded-2xl border border-slate-200">
+            <AlertCircle className="w-14 h-14 sm:w-16 sm:h-16 text-slate-300 mx-auto mb-3" />
+            <p className="text-slate-500 font-bold text-sm sm:text-base">Belum ada nilai untuk ujian ini.</p>
           </div>
         ) : (
-          <div className="space-y-6">
-            {/* Mode Tabs */}
-            <div className="flex flex-wrap border-b border-slate-200 mb-6 gap-6">
-              <button
-                type="button"
-                onClick={() => setKatrolMode('massal')}
-                className={`pb-3 font-semibold text-sm cursor-pointer transition-colors ${
-                  katrolMode === 'massal'
-                    ? 'border-b-2 border-emerald-600 text-emerald-600'
-                    : 'text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                Penyesuaian Massal
-              </button>
-              <button
-                type="button"
-                onClick={() => setKatrolMode('individu')}
-                className={`pb-3 font-semibold text-sm cursor-pointer transition-colors ${
-                  katrolMode === 'individu'
-                    ? 'border-b-2 border-emerald-600 text-emerald-600'
-                    : 'text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                Penyesuaian Individu
-              </button>
-              <button
-                type="button"
-                data-testid="tab-katrol-akhir"
-                onClick={() => setKatrolMode('katrol_akhir')}
-                className={`pb-3 font-semibold text-sm cursor-pointer transition-colors flex items-center gap-1.5 ${
-                  katrolMode === 'katrol_akhir'
-                    ? 'border-b-2 border-emerald-600 text-emerald-600'
-                    : 'text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                <Sparkles className="w-4 h-4" />
-                Katrol Nilai Akhir
-              </button>
-            </div>
-
-            {katrolMode === 'massal' && (
-              <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center gap-4">
-                <div className="flex-1">
-                  <h3 className="font-bold text-slate-800 mb-1">Penyesuaian Nilai Ujian Massal</h3>
-                  <p className="text-slate-500 text-sm">
-                    Tambahkan poin nilai asli ujian ke semua peserta. Tipe: Poin Fix atau Persentase.
-                  </p>
-                </div>
-
-                <div className="flex gap-2 w-full sm:w-auto">
-                  <select
-                    value={katrolType}
-                    onChange={(e) => setKatrolType(e.target.value)}
-                    className="bg-slate-50 border border-slate-200 text-slate-700 h-11 px-4 rounded-xl outline-none text-sm font-semibold focus:border-emerald-500"
-                  >
-                    <option value="tambah">+ Tambah Poin</option>
-                    <option value="persen">+ Persentase (%)</option>
-                  </select>
-
-                  <input
-                    type="number"
-                    value={katrolValue}
-                    onChange={(e) => setKatrolValue(Number(e.target.value))}
-                    className="bg-slate-50 border border-slate-200 text-slate-700 h-11 w-24 px-4 rounded-xl outline-none text-sm font-semibold focus:border-emerald-500 text-center"
-                  />
-
-                  <button
-                    type="button"
-                    onClick={handleApplyKatrol}
-                    disabled={loading}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white h-11 px-6 rounded-xl flex items-center justify-center shrink-0 shadow-sm font-bold gap-2 transition-colors disabled:opacity-50 cursor-pointer"
-                  >
-                    <Save className="w-4 h-4" /> {loading ? 'Memproses...' : 'Terapkan'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {katrolMode === 'individu' && (
-              <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-                <h3 className="font-bold text-slate-800 mb-1">Penyesuaian Individu</h3>
-                <p className="text-slate-500 text-sm">
-                  Ubah dan simpan nilai asli peserta ujian secara individu dengan memasukkan nilai langsung pada tabel.
-                </p>
-              </div>
-            )}
-
-            {katrolMode === 'katrol_akhir' && (
-              <div className="space-y-4">
-                <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
+          <div className="space-y-5 sm:space-y-6">
+            <div className="space-y-4">
+              <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
                   <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                     <div>
                       <h3 className="font-bold text-slate-900 text-lg flex items-center gap-2">
@@ -567,9 +403,8 @@ export default function KatrolNilaiAsli() {
                       {' '}— Siswa dengan Nilai Akhir Awal terendah di kelas menjadi <strong>Ymin</strong>, tertinggi menjadi <strong>Ymax</strong>, dan siswa yang belum diinput Nilai Harian/Tugas di menu <strong>Nilai Akhir</strong> otomatis dilewati.
                     </span>
                   </div>
-                </div>
               </div>
-            )}
+            </div>
 
             {successMsg && (
               <div className="bg-emerald-50 border-l-4 border-emerald-500 p-4 rounded-r-xl shadow-sm flex items-center gap-3">
@@ -578,10 +413,67 @@ export default function KatrolNilaiAsli() {
               </div>
             )}
 
-            {/* Table View */}
-            {katrolMode === 'katrol_akhir' ? (
-              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-                <div className="overflow-x-auto">
+            {/* Table & Mobile Card View */}
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+                {/* Mobile Card List (< 768px) */}
+                <div className="md:hidden p-3 space-y-3 bg-slate-50/50">
+                  {katrolAkhirResult.items.length === 0 ? (
+                    <div className="py-10 px-4 text-center text-slate-500 text-sm font-medium bg-white rounded-xl border border-slate-200">
+                      Belum ada data nilai siswa di Kelas {selectedKelasNama || '-'} untuk ujian ini.
+                    </div>
+                  ) : (
+                    katrolAkhirResult.items.map((item) => {
+                      const sInfo = findStudentByAnyId(siswaList, item.row.id_siswa) || {
+                        nama: item.row.id_siswa
+                      };
+                      return (
+                        <div key={item.row.id} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <h4 className="font-bold text-sm text-slate-900 leading-snug">{sInfo.nama}</h4>
+                            {item.hasHarianAndTugas && item.nilaiHasilKatrol !== null ? (
+                              <span className="bg-emerald-100 text-emerald-800 font-bold font-mono text-xs px-2.5 py-1 rounded-lg shrink-0">
+                                Katrol: {item.nilaiHasilKatrol}
+                                {item.selisih !== null && item.selisih !== 0 ? ` (${item.selisih > 0 ? `+${item.selisih}` : item.selisih})` : ''}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded-lg shrink-0">
+                                Belum Harian/Tugas
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-3 gap-2 text-center bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+                            <div>
+                              <p className="text-[10px] font-bold text-slate-400 uppercase">Harian</p>
+                              <p className="text-xs font-bold font-mono text-slate-800 mt-0.5">{item.nilaiHarian ?? 'Belum'}</p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-bold text-slate-400 uppercase">Tugas</p>
+                              <p className="text-xs font-bold font-mono text-slate-800 mt-0.5">{item.nilaiTugas ?? 'Belum'}</p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-bold text-slate-400 uppercase">Ujian</p>
+                              <p className="text-xs font-bold font-mono text-slate-800 mt-0.5">{item.nilaiUjian}</p>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
+                            <span className="text-slate-500">
+                              Akhir Awal: <strong className="font-mono text-slate-800">{item.nilaiAkhirAwal ?? '—'}</strong>
+                            </span>
+                            <span className="text-slate-500">
+                              Tersimpan:{' '}
+                              <strong className="font-mono text-violet-700">
+                                {item.nilaiTersimpan !== null && item.nilaiTersimpan > 0 ? item.nilaiTersimpan : 'Belum'}
+                              </strong>
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Desktop Table (>= 768px) */}
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left text-sm text-slate-700">
                     <thead className="bg-slate-50 text-slate-800 border-b border-slate-200">
                       <tr>
@@ -694,106 +586,7 @@ export default function KatrolNilaiAsli() {
                     </tbody>
                   </table>
                 </div>
-              </div>
-            ) : (
-              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-                <table className="w-full text-left text-sm whitespace-nowrap text-slate-700">
-                  <thead className="bg-slate-50 text-slate-800 border-b border-slate-200">
-                    <tr>
-                      <th className="px-6 py-4 font-semibold">Nama Siswa</th>
-                      <th className="px-6 py-4 font-semibold text-center">Nilai Asli</th>
-                      <th className="px-6 py-4 font-semibold text-center">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {scopedNilaiList.map((n: any) => {
-                      const sInfo = findStudentByAnyId(siswaList, n.id_siswa) || { nama: n.id_siswa };
-                      return (
-                        <tr
-                          key={n.id}
-                          className="border-b border-slate-100 last:border-0 hover:bg-slate-50/50"
-                        >
-                          <td className="px-6 py-4 font-medium">{sInfo.nama}</td>
-                          <td className="px-6 py-4 text-center">
-                            {katrolMode === 'individu' ? (
-                              <div className="flex flex-col gap-1 items-center justify-center">
-                                <div className="flex items-center justify-center gap-2">
-                                  <input
-                                    type="number"
-                                    value={editingNilai[n.id] !== undefined ? editingNilai[n.id] : n.nilai_asli}
-                                    onChange={(e) => handleEditNilai(n.id, e.target.value)}
-                                    className="bg-slate-50 border border-slate-200 text-slate-700 h-9 w-20 px-2 rounded-lg outline-none text-sm font-semibold focus:border-emerald-500 text-center"
-                                  />
-                                  {editingNilai[n.id] !== undefined &&
-                                    editingNilai[n.id] !== String(n.nilai_asli) && (
-                                      <button
-                                        type="button"
-                                        onClick={() => saveIndividual(n)}
-                                        disabled={loading}
-                                        className="bg-emerald-100 hover:bg-emerald-200 text-emerald-700 h-9 px-3 rounded-lg flex items-center justify-center shrink-0 shadow-sm font-bold transition-colors disabled:opacity-50 text-xs gap-1 cursor-pointer"
-                                      >
-                                        <Save className="w-3 h-3" /> Simpan
-                                      </button>
-                                    )}
-                                </div>
-                                {(() => {
-                                  if (activeUjian && activeUjian.nilai_kkm !== undefined) {
-                                    const kkm = Number(activeUjian.nilai_kkm);
-                                    const valSet =
-                                      editingNilai[n.id] !== undefined
-                                        ? Number(editingNilai[n.id] || 0)
-                                        : Number(n.nilai_asli || 0);
-                                    const isPass = valSet >= kkm;
-                                    return (
-                                      <span
-                                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                                          isPass ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'
-                                        }`}
-                                      >
-                                        KKTP: {kkm}
-                                      </span>
-                                    );
-                                  }
-                                  return null;
-                                })()}
-                              </div>
-                            ) : (
-                              <div className="flex flex-col gap-1 items-center">
-                                <span className="bg-emerald-100 text-emerald-800 font-bold px-3 py-1 rounded-lg inline-block">
-                                  {n.nilai_asli}
-                                </span>
-                                {(() => {
-                                  if (activeUjian && activeUjian.nilai_kkm !== undefined) {
-                                    const kkm = Number(activeUjian.nilai_kkm);
-                                    const n_asli = Number(n.nilai_asli || 0);
-                                    const isPass = n_asli >= kkm;
-                                    return (
-                                      <span
-                                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                                          isPass ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'
-                                        }`}
-                                      >
-                                        KKTP: {kkm} {isPass ? '(Lulus)' : '(Remedial)'}
-                                      </span>
-                                    );
-                                  }
-                                  return null;
-                                })()}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-6 py-4 text-center">
-                            <span className="text-xs font-semibold text-slate-500 bg-slate-100 px-2 py-1 rounded">
-                              {n.status}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            </div>
           </div>
         )}
       </div>

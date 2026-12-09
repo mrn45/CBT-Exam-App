@@ -248,15 +248,15 @@ export function PreviewSoalView() {
   return (
     <div className="w-full max-w-7xl mx-auto space-y-5">
       {/* Header & Teacher Taught Scope */}
-      <div className="bg-white border border-slate-200 rounded-[2rem] p-5 sm:p-6 space-y-5">
+      <div className="bg-white border border-slate-200 rounded-3xl sm:rounded-[2rem] p-4 sm:p-6 space-y-4 sm:space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 bg-violet-500/10 text-violet-600 border border-violet-500/20 rounded-xl flex items-center justify-center shrink-0">
-              <FileSearch className="w-6 h-6" />
+          <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 bg-violet-500/10 text-violet-600 border border-violet-500/20 rounded-xl flex items-center justify-center shrink-0">
+              <FileSearch className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
-            <div>
-              <h3 className="text-xl font-bold text-slate-900 tracking-tight">Preview Soal</h3>
-              <p className="text-sm text-slate-500 mt-0.5">
+            <div className="min-w-0">
+              <h3 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">Preview Soal</h3>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5 leading-snug">
                 Pratinjau naskah soal, materi, dan struktur jawaban sesuai mata pelajaran yang Anda ajarkan
               </p>
             </div>
@@ -363,7 +363,7 @@ export function PreviewSoalView() {
                 id="preview-exam-select"
                 value={selectedUjianId}
                 onChange={e => setSelectedUjianId(e.target.value)}
-                className="flex-1 bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-sm font-bold text-slate-900 outline-none focus:border-violet-500 cursor-pointer"
+                className="w-full min-w-0 flex-1 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-violet-500 cursor-pointer"
               >
                 {filteredExams.map(u => {
                   const mName = u.id_mapel ? mapelNameMap.get(u.id_mapel) || u.id_mapel : '-';
@@ -512,7 +512,7 @@ export function PreviewSoalView() {
                 </div>
               </div>
 
-              <div className={`bg-slate-100/70 p-3 ${expandedPdf ? 'h-[78vh]' : 'h-[620px]'}`}>
+              <div className={`bg-slate-100/70 p-2.5 sm:p-3 ${expandedPdf ? 'h-[75dvh]' : 'h-[420px] sm:h-[620px]'}`}>
                 {contentMode === 'teks' && examTextSoals.length > 0 ? (
                   <div className="h-full overflow-y-auto custom-scrollbar space-y-3 pr-1">
                     {examTextSoals.map((s, idx) => (

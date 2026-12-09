@@ -353,27 +353,27 @@ export function PemahamanSiswa() {
   return (
     <div className="w-full max-w-7xl mx-auto space-y-6">
       {/* Header & Controls Card */}
-      <div className="bg-white border border-slate-200 rounded-[2rem] p-5 sm:p-6 space-y-5">
+      <div className="bg-white border border-slate-200 rounded-3xl sm:rounded-[2rem] p-4 sm:p-6 space-y-4 sm:space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-violet-50 text-violet-600 border border-violet-200/70 flex items-center justify-center shrink-0">
-              <BarChart3 className="w-6 h-6" />
+          <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-violet-50 text-violet-600 border border-violet-200/70 flex items-center justify-center shrink-0">
+              <BarChart3 className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
-            <div>
-              <h3 className="text-xl font-bold text-slate-900 tracking-tight">
+            <div className="min-w-0">
+              <h3 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
                 Persentase Pemahaman Siswa
               </h3>
-              <p className="text-sm text-slate-500 mt-0.5">
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5 leading-snug">
                 Analisis daya serap soal berdasarkan banyaknya jawaban benar siswa per kelas dan per materi.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
             <button
               type="button"
               onClick={() => setIsMateriModalOpen(true)}
-              className="bg-violet-600 hover:bg-violet-700 text-white text-xs sm:text-sm font-semibold px-4 py-2.5 rounded-full flex items-center gap-2 transition-colors shadow-sm cursor-pointer whitespace-nowrap"
+              className="flex-1 sm:flex-none justify-center bg-violet-600 hover:bg-violet-700 text-white text-xs sm:text-sm font-semibold px-4 py-2.5 min-h-[42px] rounded-full flex items-center gap-2 transition-colors shadow-sm cursor-pointer whitespace-nowrap"
             >
               <Tag className="w-4 h-4 shrink-0" />
               Atur Materi Soal
@@ -382,7 +382,7 @@ export function PemahamanSiswa() {
               type="button"
               onClick={handleExportExcel}
               disabled={!hasData}
-              className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs sm:text-sm font-semibold px-4 py-2.5 rounded-full flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              className="flex-1 sm:flex-none justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs sm:text-sm font-semibold px-4 py-2.5 min-h-[42px] rounded-full flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
               <Download className="w-4 h-4 shrink-0" />
               Export Excel
@@ -516,8 +516,8 @@ export function PemahamanSiswa() {
       ) : (
         <>
           {/* KPI Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col justify-between">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2 mb-3">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   Rata-rata Pemahaman

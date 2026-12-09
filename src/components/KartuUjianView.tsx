@@ -319,21 +319,21 @@ export function KartuUjianView() {
       `}</style>
 
       {/* Top Header & Sub-Menu Tabs (hidden on print) */}
-      <div className="print:hidden bg-white border border-slate-200 rounded-[2rem] p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 bg-violet-500/10 text-violet-600 border border-violet-500/20 rounded-xl flex items-center justify-center shrink-0">
-            <CreditCard className="w-6 h-6" />
+      <div className="print:hidden bg-white border border-slate-200 rounded-3xl sm:rounded-[2rem] p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 bg-violet-500/10 text-violet-600 border border-violet-500/20 rounded-xl flex items-center justify-center shrink-0">
+            <CreditCard className="w-5 h-5 sm:w-6 sm:h-6" />
           </div>
-          <div>
-            <h3 className="text-xl font-bold text-slate-900 tracking-tight">Kartu Ujian</h3>
-            <p className="text-sm text-slate-500 mt-0.5">
+          <div className="min-w-0">
+            <h3 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">Kartu Ujian</h3>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
               Atur kop, identitas ujian, TTD kepala sekolah, dan cetak {CARDS_PER_PAGE} kartu per lembar ({activePaperSpec.id})
             </p>
           </div>
         </div>
 
         <div
-          className="inline-flex bg-slate-100 p-1.5 rounded-2xl border border-slate-200 self-start md:self-auto"
+          className="flex flex-wrap sm:inline-flex bg-slate-100 p-1.5 rounded-2xl border border-slate-200 w-full md:w-auto gap-1"
           role="tablist"
           aria-label="Submenu Kartu Ujian"
         >
@@ -342,28 +342,28 @@ export function KartuUjianView() {
             role="tab"
             aria-selected={activeTab === 'pengaturan'}
             onClick={() => setActiveTab('pengaturan')}
-            className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all cursor-pointer ${
+            className={`flex-1 md:flex-none justify-center px-3 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer ${
               activeTab === 'pengaturan'
                 ? 'bg-violet-600 text-white shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             <Settings className="w-4 h-4 shrink-0" />
-            <span>Pengaturan Kartu Ujian</span>
+            <span>Pengaturan</span>
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'cetak'}
             onClick={() => setActiveTab('cetak')}
-            className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all cursor-pointer ${
+            className={`flex-1 md:flex-none justify-center px-3 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer ${
               activeTab === 'cetak'
                 ? 'bg-violet-600 text-white shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             <Printer className="w-4 h-4 shrink-0" />
-            <span>Cetak Kartu Ujian</span>
+            <span>Cetak Kartu</span>
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
                 activeTab === 'cetak' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
@@ -377,10 +377,10 @@ export function KartuUjianView() {
 
       {/* TAB 1: PENGATURAN KARTU UJIAN */}
       {activeTab === 'pengaturan' && (
-        <div className="print:hidden grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        <div className="print:hidden grid grid-cols-1 xl:grid-cols-12 gap-5 sm:gap-6 items-start">
           <form
             onSubmit={handleSaveSettings}
-            className="xl:col-span-7 bg-white border border-slate-200 rounded-[2rem] p-6 sm:p-8 space-y-7"
+            className="xl:col-span-7 bg-white border border-slate-200 rounded-3xl sm:rounded-[2rem] p-4 sm:p-6 md:p-8 space-y-6 sm:space-y-7"
           >
             {/* Section 1: Header & Kop Kartu */}
             <div className="space-y-4">
@@ -848,7 +848,7 @@ export function KartuUjianView() {
                       return (
                         <label
                           key={s.id}
-                          className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-slate-50 cursor-pointer text-xs sm:text-sm"
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 px-4 py-3 hover:bg-slate-50 cursor-pointer text-xs sm:text-sm"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <input
@@ -864,7 +864,7 @@ export function KartuUjianView() {
                               </p>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0 font-mono text-[11px]">
+                          <div className="flex flex-wrap items-center gap-2 pl-7 sm:pl-0 shrink-0 font-mono text-[11px]">
                             <span className="bg-slate-100 border border-slate-200 px-2 py-0.5 rounded text-slate-700">
                               User: <strong>{s.username || '-'}</strong>
                             </span>

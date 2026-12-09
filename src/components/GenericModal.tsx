@@ -70,6 +70,8 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
   useEffect(() => {
     if (isOpen) {
       setFormData(initialData || {});
+      setJumlahCp(1);
+      setCpList([{ capaian_pembelajaran: '', deskripsi: '' }]);
       if (colName === 'guru' && initialData) {
         if (initialData.mengajar && Array.isArray(initialData.mengajar)) {
           setMengajarList(JSON.parse(JSON.stringify(initialData.mengajar)));
@@ -141,6 +143,7 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
         // Create
         if (colName === 'capaian_pembelajaran') {
            // Bulk create CPs
+           const isGuruRole = user?.role === 'Pengawas' || user?.role === 'Guru';
            for (const cp of cpList) {
              const id = Math.random().toString(36).substr(2, 9);
              const ref = doc(db, colName, id);
@@ -148,7 +151,7 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
                 id_mapel: payload.id_mapel,
                 id_kelas: payload.id_kelas,
                 capaian_pembelajaran: cp.capaian_pembelajaran,
-                deskripsi: cp.deskripsi,
+                deskripsi: isGuruRole ? '' : (cp.deskripsi || ''),
                 id
              });
            }
@@ -174,22 +177,22 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm">
           <motion.div 
-            initial={{ opacity: 0, scale: 0.95 }} 
+            initial={{ opacity: 0, scale: 0.96 }} 
             animate={{ opacity: 1, scale: 1 }} 
-            exit={{ opacity: 0, scale: 0.95 }}
-            className="bg-white border border-slate-200 rounded-3xl p-6 w-full max-w-lg shadow-2xl overflow-hidden relative"
+            exit={{ opacity: 0, scale: 0.96 }}
+            className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-6 w-full max-w-lg max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden relative"
           >
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-xl font-bold text-slate-900">{initialData?.id ? 'Edit Data' : 'Tambah Data'}</h3>
-              <button type="button" onClick={onClose} disabled={isSaving} className="p-2 bg-slate-200 rounded-full text-slate-500 hover:text-slate-900 btn-touch disabled:opacity-50">
+            <div className="flex justify-between items-center mb-4 sm:mb-6 shrink-0">
+              <h3 className="text-lg sm:text-xl font-bold text-slate-900">{initialData?.id ? 'Edit Data' : 'Tambah Data'}</h3>
+              <button type="button" onClick={onClose} disabled={isSaving} aria-label="Tutup modal" className="w-10 h-10 bg-slate-100 hover:bg-slate-200 rounded-full text-slate-600 hover:text-slate-900 flex items-center justify-center btn-touch disabled:opacity-50 shrink-0">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {isSaving ? (
-              <div className="space-y-4 max-h-[60vh] overflow-y-auto custom-scrollbar p-1 animate-pulse">
+              <div className="space-y-4 flex-1 overflow-y-auto custom-scrollbar p-1 animate-pulse">
                 {schema.map((c, i) => (
                   <div key={i} className="mb-4">
                     <div className="h-4 bg-slate-200 rounded w-1/4 mb-2"></div>
@@ -201,7 +204,7 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
                 </div>
               </div>
             ) : (
-            <form onSubmit={handleSave} className="space-y-4 max-h-[60vh] overflow-y-auto custom-scrollbar p-1">
+            <form onSubmit={handleSave} className="space-y-4 flex-1 overflow-y-auto custom-scrollbar p-1">
               {schema.map(c => {
                 if (c === 'id_mapel') {
                   return (
@@ -494,19 +497,21 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
                                 ></textarea>
                                 <p className="text-xs text-right mt-1 text-slate-500">{cp.capaian_pembelajaran.length}/100</p>
                               </div>
-                              <div>
-                                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Deskripsi</label>
-                                <textarea
-                                  required
-                                  value={cp.deskripsi}
-                                  onChange={e => {
-                                     const cl = [...cpList];
-                                     cl[idx].deskripsi = e.target.value;
-                                     setCpList(cl);
-                                  }}
-                                  className="w-full bg-white border border-slate-200 p-3.5 rounded-xl text-slate-900 outline-none focus:border-violet-500 min-h-[80px]"
-                                ></textarea>
-                              </div>
+                              {!isPengawasRole && (
+                                <div>
+                                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Deskripsi</label>
+                                  <textarea
+                                    required
+                                    value={cp.deskripsi}
+                                    onChange={e => {
+                                       const cl = [...cpList];
+                                       cl[idx].deskripsi = e.target.value;
+                                       setCpList(cl);
+                                    }}
+                                    className="w-full bg-white border border-slate-200 p-3.5 rounded-xl text-slate-900 outline-none focus:border-violet-500 min-h-[80px]"
+                                  ></textarea>
+                                </div>
+                              )}
                            </div>
                          ))}
                        </div>
@@ -515,6 +520,9 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
 
                 if (c === 'capaian_pembelajaran' || c === 'deskripsi') {
                    const isPengawasRole = user?.role === 'Pengawas' || user?.role === 'Guru';
+                   if (c === 'deskripsi' && colName === 'capaian_pembelajaran' && isPengawasRole) {
+                     return null;
+                   }
                    return (
                      <div key={c}>
                        <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">
