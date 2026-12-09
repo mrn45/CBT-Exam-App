@@ -3,7 +3,7 @@ import { useApp } from '../lib/context';
 import { 
   Layers, LogOut, Menu, X, LayoutDashboard, Users,
   GraduationCap, Target, FileText, PieChart, Settings,
-  Radio, PenTool, Scale, BookOpen, Activity, BarChart3, CreditCard, FileSearch
+  Radio, PenTool, Scale, BookOpen, BarChart3, CreditCard, FileSearch
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
@@ -73,7 +73,6 @@ export function Dashboard() {
     { id: 'monitor', icon: Radio, label: 'Live Monitor' },
     { id: 'rekap', icon: PieChart, label: 'Rekap Nilai' },
     { type: 'label', label: 'Sistem' },
-    { id: 'log_aktivitas', icon: Activity, label: 'Log Aktivitas' },
     { id: 'settings', icon: Settings, label: 'Pengaturan' },
   ];
 
