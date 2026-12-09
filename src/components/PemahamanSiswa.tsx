@@ -42,6 +42,7 @@ import {
   NilaiRecord
 } from '../lib/comprehension';
 import { MateriSoalModal } from './MateriSoalModal';
+import { examMatchesAnyClass } from '../lib/examClasses';
 
 type ActiveTab = 'ringkasan' | 'materi' | 'soal';
 type QuestionSort = 'nomor' | 'terendah' | 'tertinggi';
@@ -205,7 +206,7 @@ export function PemahamanSiswa() {
       if (!teacherScope.isAllMapel && u.id_mapel && u.id_mapel !== 'ALL' && !teacherScope.allowedMapel.has(u.id_mapel)) {
         return false;
       }
-      if (!teacherScope.isAllKelas && u.id_kelas && u.id_kelas !== 'ALL' && !teacherScope.allowedKelas.has(u.id_kelas)) {
+      if (!teacherScope.isAllKelas && u.id_kelas && !examMatchesAnyClass(u.id_kelas, teacherScope.allowedKelas)) {
         return false;
       }
       if (filterMapel && u.id_mapel !== filterMapel) return false;

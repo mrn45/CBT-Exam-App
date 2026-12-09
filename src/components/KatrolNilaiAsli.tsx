@@ -7,6 +7,7 @@ import { api } from '../lib/api';
 import { toast } from './ui/Toast';
 import { findStudentByAnyId, normalizeId } from '../lib/examMonitoring';
 import { calculateKatrolSempurnaKelas, filterNilaiByClass } from '../lib/katrolNilai';
+import { getExamTargetClasses } from '../lib/examClasses';
 
 export default function KatrolNilaiAsli() {
   const { user } = useApp();
@@ -108,11 +109,8 @@ export default function KatrolNilaiAsli() {
 
   // Available classes for this exam
   const availableClasses = useMemo(() => {
-    const examKelasId = normalizeId(activeUjian?.id_kelas);
-    if (examKelasId && examKelasId !== 'ALL') {
-      return kelasList.filter((k) => normalizeId(k.id) === examKelasId);
-    }
-    return kelasList;
+    if (!activeUjian?.id_kelas) return kelasList;
+    return getExamTargetClasses(activeUjian.id_kelas, kelasList);
   }, [kelasList, activeUjian]);
 
   // Auto-select a class when entering Katrol Nilai Akhir or changing exam

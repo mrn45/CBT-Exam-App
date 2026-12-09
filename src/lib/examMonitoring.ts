@@ -1,5 +1,6 @@
 import { DashboardStats } from '../types';
 import { isCheatingStatus } from './examSecurity';
+import { examMatchesClass } from './examClasses';
 
 export interface SiswaRecord {
   id: string;
@@ -146,11 +147,7 @@ export function computeDashboardStats(params: {
 
   const targetedSiswa = hasActiveUjian
     ? siswa.filter((s) =>
-        activeUjian.some(
-          (u) =>
-            normalizeId(u.id_kelas) === 'ALL' ||
-            normalizeId(u.id_kelas) === normalizeId(s.id_kelas)
-        )
+        activeUjian.some((u) => examMatchesClass(u.id_kelas, s.id_kelas))
       )
     : siswa;
   const targetedSiswaIds = new Set(targetedSiswa.map((s) => normalizeId(s.id)));
@@ -388,9 +385,7 @@ export function computeMonitorAttendance(params: {
     if (filterKelas && kId !== normalizeId(filterKelas)) return false;
     if (allowedKelas && !allowedKelas.includes(kId)) return false;
     if (activeUjian.length > 0) {
-      const targeted = activeUjian.some(
-        (u) => normalizeId(u.id_kelas) === 'ALL' || normalizeId(u.id_kelas) === kId
-      );
+      const targeted = activeUjian.some((u) => examMatchesClass(u.id_kelas, kId));
       if (!targeted) return false;
     }
     return true;

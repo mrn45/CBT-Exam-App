@@ -1,11 +1,20 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Save } from 'lucide-react';
+import { X, Save, CheckSquare, Square } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { doc, setDoc, updateDoc, collection, getDocs } from 'firebase/firestore';
 import { toast } from './ui/Toast';
 import { useApp } from '../lib/context';
 import { api } from '../lib/api';
+import {
+  formatExamClassNames,
+  getExamTargetClasses,
+  getSelectedClassIdsForForm,
+  isExamMultiClass,
+  parseExamClassIds,
+  serializeExamClassIds,
+  toggleExamClassSelection,
+} from '../lib/examClasses';
 
 export function GenericModal({ isOpen, onClose, schema, initialData, colName }: { isOpen: boolean, onClose: () => void, schema: any[], initialData: any, colName: string }) {
   const { user } = useApp();
@@ -88,10 +97,33 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
 
   const handleSave = async (e: any) => {
     e.preventDefault();
+    if (colName === 'ujian') {
+      const selectedClassIds = parseExamClassIds(formData.id_kelas);
+      if (selectedClassIds.length === 0) {
+        toast('Silakan pilih minimal 1 kelas untuk ujian ini.', 'warning');
+        return;
+      }
+    }
     setIsSaving(true);
     try {
       const payload = { ...formData };
       delete payload.id;
+
+      if (colName === 'ujian') {
+        const selectedClassIds = getSelectedClassIdsForForm(payload.id_kelas, kelasList);
+        payload.id_kelas = serializeExamClassIds(selectedClassIds);
+        if (!isExamMultiClass(payload.id_kelas)) {
+          delete payload.link_soal_kelas;
+        } else if (payload.link_soal_kelas && typeof payload.link_soal_kelas === 'object') {
+          const filteredLinks: Record<string, string> = {};
+          for (const id of selectedClassIds) {
+            if (payload.link_soal_kelas[id]) {
+              filteredLinks[id] = payload.link_soal_kelas[id];
+            }
+          }
+          payload.link_soal_kelas = filteredLinks;
+        }
+      }
 
       // Force number definitions for numeric schema fields
       const numericFields = ['durasi_menit', 'min_kumpul', 'jml_soal', 'jml_essay', 'jml_opsi', 'nilai_kkm'];
@@ -227,6 +259,157 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
                 }
                 
                 if (c === 'id_kelas') {
+                  if (colName === 'ujian') {
+                    const selectedIds = getSelectedClassIdsForForm(formData[c], kelasList);
+                    const allChecked = kelasList.length > 0 && selectedIds.length === kelasList.length;
+                    const targetClasses = getExamTargetClasses(formData[c], kelasList);
+                    const showPerClassLinks = selectedIds.length > 1;
+
+                    const updateSelectedClasses = (nextVal: string) => {
+                      const nextIds = getSelectedClassIdsForForm(nextVal, kelasList);
+                      const updated = { ...formData, [c]: nextVal };
+                      if (nextIds.length <= 1) {
+                        delete updated.link_soal_kelas;
+                      } else if (updated.link_soal_kelas && typeof updated.link_soal_kelas === 'object') {
+                        const pruned: Record<string, string> = {};
+                        for (const id of nextIds) {
+                          if (updated.link_soal_kelas[id]) pruned[id] = updated.link_soal_kelas[id];
+                        }
+                        updated.link_soal_kelas = pruned;
+                      }
+                      setFormData(updated);
+                    };
+
+                    return (
+                      <div key={c} className="space-y-3.5">
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                              Kelas (Multiple Choice)
+                            </label>
+                            {kelasList.length > 1 && (
+                              <button
+                                type="button"
+                                data-testid="btn-toggle-all-kelas"
+                                onClick={() => {
+                                  if (allChecked) {
+                                    updateSelectedClasses('');
+                                  } else {
+                                    updateSelectedClasses(
+                                      serializeExamClassIds(kelasList.map((k) => String(k.id)))
+                                    );
+                                  }
+                                }}
+                                className="text-xs font-semibold text-violet-600 hover:text-violet-700 px-2 py-0.5 rounded-lg hover:bg-violet-50 transition-colors cursor-pointer"
+                              >
+                                {allChecked ? 'Hapus Semua' : 'Pilih Semua'}
+                              </button>
+                            )}
+                          </div>
+
+                          {kelasList.length === 0 ? (
+                            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
+                              Belum ada data kelas tersedia.
+                            </div>
+                          ) : (
+                            <div
+                              data-testid="ujian-kelas-multichoice"
+                              className="grid grid-cols-2 sm:grid-cols-3 gap-2.5"
+                            >
+                              {kelasList.map((kls) => {
+                                const kId = String(kls.id);
+                                const isChecked = selectedIds.includes(kId);
+                                return (
+                                  <button
+                                    key={kId}
+                                    type="button"
+                                    role="checkbox"
+                                    aria-checked={isChecked}
+                                    data-testid={`ujian-kelas-option-${kId}`}
+                                    onClick={() => {
+                                      const nextVal = toggleExamClassSelection(
+                                        formData[c],
+                                        kId,
+                                        kelasList
+                                      );
+                                      updateSelectedClasses(nextVal);
+                                    }}
+                                    className={`min-h-[46px] px-3.5 py-2.5 rounded-xl border-2 text-left flex items-center gap-2.5 transition-all cursor-pointer ${
+                                      isChecked
+                                        ? 'border-violet-600 bg-violet-50 text-violet-900 shadow-xs'
+                                        : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-white'
+                                    }`}
+                                  >
+                                    {isChecked ? (
+                                      <CheckSquare className="w-4 h-4 text-violet-600 shrink-0" />
+                                    ) : (
+                                      <Square className="w-4 h-4 text-slate-400 shrink-0" />
+                                    )}
+                                    <span className="text-sm font-semibold truncate">
+                                      {kls.nama || kId}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          <p
+                            data-testid="ujian-kelas-summary"
+                            className={`text-xs mt-2 font-medium ${
+                              selectedIds.length > 0 ? 'text-violet-700' : 'text-amber-600'
+                            }`}
+                          >
+                            {selectedIds.length > 0
+                              ? `${selectedIds.length} kelas dipilih: ${formatExamClassNames(
+                                  serializeExamClassIds(selectedIds),
+                                  kelasList
+                                )}`
+                              : 'Pilih 1, 2, 3, atau lebih kelas untuk ujian ini.'}
+                          </p>
+                        </div>
+
+                        {showPerClassLinks && (
+                          <div
+                            data-testid="ujian-per-class-links"
+                            className="bg-slate-50 border border-slate-200 p-4 rounded-2xl space-y-3"
+                          >
+                            <div className="text-xs font-bold text-violet-600 uppercase tracking-wider">
+                              Link Soal Khusus Per Kelas (Opsional)
+                            </div>
+                            <p className="text-[11px] text-slate-500 leading-normal">
+                              Kosongkan jika ingin menggunakan URL file PDF utama untuk semua kelas terpilih. Diisi jika kelas tertentu membutuhkan link naskah yang berbeda.
+                            </p>
+                            <div className="space-y-3 max-h-[200px] overflow-y-auto custom-scrollbar pr-1">
+                              {targetClasses.map((kls) => (
+                                <div key={kls.id} className="space-y-1">
+                                  <label className="block text-[11px] font-semibold text-slate-600">
+                                    Link Soal Kelas {kls.nama || kls.id}
+                                  </label>
+                                  <input
+                                    type="text"
+                                    placeholder="https://example.com/soal-kelas.pdf atau ID File (Opsional)"
+                                    value={(formData.link_soal_kelas && formData.link_soal_kelas[kls.id]) || ''}
+                                    onChange={(e) => {
+                                      const currentLinks = { ...(formData.link_soal_kelas || {}) };
+                                      if (e.target.value.trim() === '') {
+                                        delete currentLinks[kls.id];
+                                      } else {
+                                        currentLinks[kls.id] = e.target.value;
+                                      }
+                                      setFormData({ ...formData, link_soal_kelas: currentLinks });
+                                    }}
+                                    className="w-full bg-white border border-slate-200 p-2.5 rounded-lg text-xs text-slate-800 outline-none focus:border-violet-500 transition-colors"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+
                   return (
                     <div key={c} className="space-y-4">
                       <div>
@@ -234,58 +417,16 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
                         <select 
                           required
                           value={formData[c] || ''} 
-                          onChange={e => {
-                            const val = e.target.value;
-                            const updated = { ...formData, [c]: val };
-                            if (val !== 'ALL') {
-                              delete updated.link_soal_kelas;
-                            }
-                            setFormData(updated);
-                          }} 
+                          onChange={e => setFormData({ ...formData, [c]: e.target.value })} 
                           className="w-full bg-slate-50 border border-slate-200 p-3.5 rounded-xl text-slate-900 outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-500/10 smooth-transition"
                         >
                           <option value="">-- Pilih Kelas --</option>
-                          {colName === 'guru' || colName === 'ujian' ? <option value="ALL">Semua Kelas</option> : null}
+                          {colName === 'guru' ? <option value="ALL">Semua Kelas</option> : null}
                           {kelasList.map(kls => (
                             <option key={kls.id} value={kls.id}>{kls.nama || kls.id}</option>
                           ))}
                         </select>
                       </div>
-
-                      {colName === 'ujian' && formData[c] === 'ALL' && (
-                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl space-y-3">
-                          <div className="text-xs font-bold text-violet-600 uppercase tracking-wider">
-                            Link Soal Khusus Per Kelas (Opsional)
-                          </div>
-                          <p className="text-[10px] text-slate-500 leading-normal">
-                            Kosongkan jika ingin menggunakan URL file PDF utama untuk semua kelas. Diisi jika kelas tertentu membutuhkan link naskah yang berbeda.
-                          </p>
-                          <div className="space-y-3 max-h-[200px] overflow-y-auto custom-scrollbar pr-1">
-                            {kelasList.map(kls => (
-                              <div key={kls.id} className="space-y-1">
-                                <label className="block text-[11px] font-semibold text-slate-600">
-                                  Link Soal Kelas {kls.nama || kls.id}
-                                </label>
-                                <input 
-                                  type="text"
-                                  placeholder="https://example.com/soal-kelas.pdf atau ID File (Opsional)"
-                                  value={(formData.link_soal_kelas && formData.link_soal_kelas[kls.id]) || ''}
-                                  onChange={e => {
-                                    const currentLinks = { ...(formData.link_soal_kelas || {}) };
-                                    if (e.target.value.trim() === '') {
-                                      delete currentLinks[kls.id];
-                                    } else {
-                                      currentLinks[kls.id] = e.target.value;
-                                    }
-                                    setFormData({ ...formData, link_soal_kelas: currentLinks });
-                                  }}
-                                  className="w-full bg-white border border-slate-200 p-2.5 rounded-lg text-xs text-slate-800 outline-none focus:border-violet-500 transition-colors"
-                                />
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
                     </div>
                   );
                 }

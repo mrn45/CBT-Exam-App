@@ -6,6 +6,7 @@ import {
   isAnswerCorrect,
   parseAnswerOptions
 } from './questionTypes';
+import { examMatchesAnyClass, isExamMultiClass, parseExamClassIds } from './examClasses';
 
 export interface KelasRecord {
   id: string;
@@ -228,7 +229,7 @@ export function getExamAnswerKey(
   kelasId?: string
 ): Record<string, string> {
   if (
-    ujian.id_kelas === 'ALL' &&
+    isExamMultiClass(ujian.id_kelas) &&
     kelasId &&
     ujian.kunci_jawaban_kelas &&
     ujian.kunci_jawaban_kelas[kelasId] &&
@@ -250,7 +251,7 @@ export function getQuestionMateri(
 ): string {
   const key = String(nomor);
   if (
-    ujian.id_kelas === 'ALL' &&
+    isExamMultiClass(ujian.id_kelas) &&
     kelasId &&
     ujian.materi_soal_kelas &&
     ujian.materi_soal_kelas[kelasId]
@@ -348,7 +349,7 @@ export function computeComprehensionReport(params: {
     if (!scope.isAllMapel && u.id_mapel && u.id_mapel !== 'ALL' && !scope.allowedMapel.has(u.id_mapel)) {
       return false;
     }
-    if (!scope.isAllKelas && u.id_kelas && u.id_kelas !== 'ALL' && !scope.allowedKelas.has(u.id_kelas)) {
+    if (!scope.isAllKelas && u.id_kelas && !examMatchesAnyClass(u.id_kelas, scope.allowedKelas)) {
       return false;
     }
     return true;
@@ -425,7 +426,8 @@ export function computeComprehensionReport(params: {
     if (!ujian) continue;
 
     const siswa = siswaMap.get(n.id_siswa);
-    const idKelas = siswa?.id_kelas || (ujian.id_kelas !== 'ALL' ? ujian.id_kelas : '') || 'UNKNOWN';
+    const singleExamKelas = !isExamMultiClass(ujian.id_kelas) ? parseExamClassIds(ujian.id_kelas)[0] || '' : '';
+    const idKelas = siswa?.id_kelas || singleExamKelas || 'UNKNOWN';
 
     // Scope to teacher's allowed classes
     if (!scope.isAllKelas && idKelas !== 'UNKNOWN' && !scope.allowedKelas.has(idKelas)) {

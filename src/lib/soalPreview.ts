@@ -1,5 +1,6 @@
 import { MengajarAssignment } from '../types';
 import { JenisSoal, formatAnswerOptions, getQuestionType, parseAnswerOptions } from './questionTypes';
+import { examMatchesClass, isExamMultiClass, parseExamClassIds } from './examClasses';
 
 export interface PreviewKelas {
   id: string;
@@ -219,13 +220,18 @@ export function filterPreviewExams<T extends PreviewUjian>(params: {
       if (!doesTeacherTeach(mengajar, selectedKelasId, examMapel)) {
         return false;
       }
-      // Exam must target ALL classes or the selected class
-      if (examKelas && examKelas !== 'ALL' && examKelas !== selectedKelasId) {
+      // Exam must target ALL classes or include the selected class
+      if (examKelas && !examMatchesClass(examKelas, selectedKelasId)) {
         return false;
       }
     } else {
       // No specific class selected yet: exam must match at least one of teacher's assignments
-      if (!doesTeacherTeach(mengajar, examKelas || 'ALL', examMapel)) {
+      const examClassIds = parseExamClassIds(examKelas);
+      const matchesTeacher =
+        examClassIds.length === 0
+          ? doesTeacherTeach(mengajar, 'ALL', examMapel)
+          : examClassIds.some((kId) => doesTeacherTeach(mengajar, kId, examMapel));
+      if (!matchesTeacher) {
         return false;
       }
     }
@@ -264,15 +270,16 @@ export function buildQuestionPreviewItems(
 
   const jmlSoal = Number(ujian.jml_soal) || 0;
   const opsiList = Number(ujian.jml_opsi) === 5 ? ['A', 'B', 'C', 'D', 'E'] : ['A', 'B', 'C', 'D'];
-  const effectiveKelas = kelasId || (ujian.id_kelas && ujian.id_kelas !== 'ALL' ? ujian.id_kelas : undefined);
+  const singleExamKelas = !isExamMultiClass(ujian.id_kelas) ? parseExamClassIds(ujian.id_kelas)[0] : undefined;
+  const effectiveKelas = kelasId || singleExamKelas;
 
   const kunciMap =
-    ujian.id_kelas === 'ALL' && effectiveKelas && ujian.kunci_jawaban_kelas?.[effectiveKelas]
+    isExamMultiClass(ujian.id_kelas) && effectiveKelas && ujian.kunci_jawaban_kelas?.[effectiveKelas]
       ? ujian.kunci_jawaban_kelas[effectiveKelas]
       : ujian.kunci_jawaban || {};
 
   const bobotMap =
-    ujian.id_kelas === 'ALL' && effectiveKelas && ujian.bobot_jawaban_kelas?.[effectiveKelas]
+    isExamMultiClass(ujian.id_kelas) && effectiveKelas && ujian.bobot_jawaban_kelas?.[effectiveKelas]
       ? ujian.bobot_jawaban_kelas[effectiveKelas]
       : ujian.bobot_jawaban || {};
 
@@ -286,7 +293,7 @@ export function buildQuestionPreviewItems(
     const bobot = Number(bobotMap[keyStr]) || 1;
 
     let materi = '';
-    if (ujian.id_kelas === 'ALL' && effectiveKelas && ujian.materi_soal_kelas?.[effectiveKelas]?.[keyStr]?.trim()) {
+    if (isExamMultiClass(ujian.id_kelas) && effectiveKelas && ujian.materi_soal_kelas?.[effectiveKelas]?.[keyStr]?.trim()) {
       materi = ujian.materi_soal_kelas[effectiveKelas][keyStr].trim();
     } else if (ujian.materi_soal?.[keyStr]?.trim()) {
       materi = ujian.materi_soal[keyStr].trim();

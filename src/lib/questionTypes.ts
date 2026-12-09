@@ -1,3 +1,5 @@
+import { isExamMultiClass } from './examClasses';
+
 export type JenisSoal = 'PG' | 'PG_KOMPLEKS';
 
 export interface ExamQuestionConfig {
@@ -62,7 +64,7 @@ export function getExamQuestionTypes(
 ): Record<string, JenisSoal> {
   if (!exam) return {};
   if (
-    exam.id_kelas === 'ALL' &&
+    isExamMultiClass(exam.id_kelas) &&
     kelasId &&
     exam.jenis_soal_kelas &&
     exam.jenis_soal_kelas[kelasId]
@@ -90,7 +92,7 @@ export function getQuestionType(
 
   // Fallback inference from answer key if explicit type wasn't saved
   const kunciMap =
-    exam?.id_kelas === 'ALL' && kelasId && exam?.kunci_jawaban_kelas?.[kelasId]
+    isExamMultiClass(exam?.id_kelas) && kelasId && exam?.kunci_jawaban_kelas?.[kelasId]
       ? exam.kunci_jawaban_kelas[kelasId]
       : exam?.kunci_jawaban;
   const rawKey = kunciMap?.[key];

@@ -12,6 +12,13 @@ import { buildMonitorRows, computeMonitorAttendance, findStudentByAnyId, normali
 import { isForceFinishedStatus } from '../lib/forceFinish';
 import { safeLocalStorageGet, safeLocalStorageSet } from '../lib/browserCompat';
 import { JenisSoal, parseAnswerOptions, toggleComplexOption } from '../lib/questionTypes';
+import {
+  examMatchesAnyClass,
+  examMatchesClass,
+  formatExamClassNames,
+  getExamTargetClasses,
+  isExamMultiClass
+} from '../lib/examClasses';
 import * as XLSX from 'xlsx';
 
 export function GenericView({ menu }: { menu: string }) {
@@ -284,14 +291,33 @@ export function GenericView({ menu }: { menu: string }) {
   const [tempBobotKelas, setTempBobotKelas] = useState<Record<string, Record<number, number>>>({});
   const [tempJenisKelas, setTempJenisKelas] = useState<Record<string, Record<number, JenisSoal>>>({});
 
+  const hasPerClassKunciMode = (u: any) => {
+    if (!u || !isExamMultiClass(u.id_kelas)) return false;
+    if (u.id_kelas === 'ALL') return true;
+    const hasPerClassLinks = Boolean(
+      u.link_soal_kelas && Object.values(u.link_soal_kelas).some((val: any) => Boolean(val))
+    );
+    const hasPerClassKeys = Boolean(
+      u.kunci_jawaban_kelas && Object.keys(u.kunci_jawaban_kelas).length > 0
+    );
+    return hasPerClassLinks || hasPerClassKeys;
+  };
+
+  const getEligibleKunciClasses = (u: any) => {
+    const targetClasses = getExamTargetClasses(u?.id_kelas, kelasList);
+    return targetClasses.filter(
+      (kls) => Boolean(u?.link_soal_kelas?.[kls.id]) || Boolean(u?.kunci_jawaban_kelas?.[kls.id])
+    );
+  };
+
   const handleEditKunci = (row: any) => {
     setKunciModalUjian(row);
     setTempKunci(row.kunci_jawaban || {});
     setTempBobot(row.bobot_jawaban || {});
     setTempJenis(row.jenis_soal || {});
     
-    if (row.id_kelas === 'ALL') {
-      const eligible = Object.keys(row.link_soal_kelas || {}).filter(kId => row.link_soal_kelas[kId]);
+    if (hasPerClassKunciMode(row)) {
+      const eligible = getEligibleKunciClasses(row).map((kls) => kls.id);
       setSelectedKelasId(eligible[0] || '');
       setTempKunciKelas(row.kunci_jawaban_kelas || {});
       setTempBobotKelas(row.bobot_jawaban_kelas || {});
@@ -305,7 +331,7 @@ export function GenericView({ menu }: { menu: string }) {
   };
 
   const getActiveKunci = (num: number) => {
-    if (kunciModalUjian?.id_kelas === 'ALL') {
+    if (hasPerClassKunciMode(kunciModalUjian)) {
       if (!selectedKelasId) return '';
       return tempKunciKelas[selectedKelasId]?.[num] || '';
     }
@@ -313,7 +339,7 @@ export function GenericView({ menu }: { menu: string }) {
   };
 
   const setActiveKunci = (num: number, val: string) => {
-    if (kunciModalUjian?.id_kelas === 'ALL') {
+    if (hasPerClassKunciMode(kunciModalUjian)) {
       if (!selectedKelasId) return;
       setTempKunciKelas(prev => ({
         ...prev,
@@ -329,7 +355,7 @@ export function GenericView({ menu }: { menu: string }) {
 
   const getActiveJenis = (num: number): JenisSoal => {
     const rawJenis =
-      kunciModalUjian?.id_kelas === 'ALL'
+      hasPerClassKunciMode(kunciModalUjian)
         ? selectedKelasId
           ? tempJenisKelas[selectedKelasId]?.[num]
           : undefined
@@ -341,7 +367,7 @@ export function GenericView({ menu }: { menu: string }) {
   };
 
   const setActiveJenis = (num: number, jenis: JenisSoal) => {
-    if (kunciModalUjian?.id_kelas === 'ALL') {
+    if (hasPerClassKunciMode(kunciModalUjian)) {
       if (!selectedKelasId) return;
       setTempJenisKelas(prev => ({
         ...prev,
@@ -374,7 +400,7 @@ export function GenericView({ menu }: { menu: string }) {
   };
 
   const getActiveBobot = (num: number) => {
-    if (kunciModalUjian?.id_kelas === 'ALL') {
+    if (hasPerClassKunciMode(kunciModalUjian)) {
       if (!selectedKelasId) return '';
       return tempBobotKelas[selectedKelasId]?.[num]?.toString() || '';
     }
@@ -382,7 +408,7 @@ export function GenericView({ menu }: { menu: string }) {
   };
 
   const setActiveBobot = (num: number, val: string) => {
-    if (kunciModalUjian?.id_kelas === 'ALL') {
+    if (hasPerClassKunciMode(kunciModalUjian)) {
       if (!selectedKelasId) return;
       setTempBobotKelas(prev => {
         const classBobot = { ...(prev[selectedKelasId] || {}) };
@@ -415,7 +441,7 @@ export function GenericView({ menu }: { menu: string }) {
       const ref = doc(db, 'ujian', kunciModalUjian.id);
       const updates: any = {};
       
-      if (kunciModalUjian.id_kelas === 'ALL') {
+      if (hasPerClassKunciMode(kunciModalUjian)) {
         updates.kunci_jawaban_kelas = tempKunciKelas;
         updates.bobot_jawaban_kelas = tempBobotKelas;
         updates.jenis_soal_kelas = tempJenisKelas;
@@ -652,7 +678,7 @@ export function GenericView({ menu }: { menu: string }) {
       if (['rekap', 'katrol', 'monitor', 'koreksi'].includes(menu)) {
         const siswa = findStudentByAnyId(siswaList, row.id_siswa);
         if (!siswa || !teacherAllowedKelas.includes(normalizeId(siswa.id_kelas))) return false;
-      } else if (row.id_kelas && !teacherAllowedKelas.includes(normalizeId(row.id_kelas))) {
+      } else if (row.id_kelas && !examMatchesAnyClass(row.id_kelas, teacherAllowedKelas)) {
         return false;
       }
     }
@@ -682,7 +708,7 @@ export function GenericView({ menu }: { menu: string }) {
 
     if (menu === 'ujian') {
       if (filterMapel && normalizeId(row.id_mapel) !== normalizeId(filterMapel) && normalizeId(row.id_mapel) !== 'ALL') return false;
-      if (filterKelas && normalizeId(row.id_kelas) !== normalizeId(filterKelas) && normalizeId(row.id_kelas) !== 'ALL') return false;
+      if (filterKelas && !examMatchesClass(row.id_kelas, filterKelas)) return false;
     }
 
     if (menu === 'data_siswa') {
@@ -806,7 +832,7 @@ export function GenericView({ menu }: { menu: string }) {
     if (!key) return row.id || '-';
     if (key === 'id_siswa') return findStudentByAnyId(siswaList, row[key])?.nama || String(row[key] ?? '-');
     if (key === 'id_ujian') return ujianList.find(u => normalizeId(u.id) === normalizeId(row[key]))?.judul || String(row[key] ?? '-');
-    if (key === 'id_kelas') return row[key] === 'ALL' ? 'Semua Kelas' : (kelasList.find(k => k.id === row[key])?.nama || String(row[key] ?? '-'));
+    if (key === 'id_kelas') return formatExamClassNames(row[key], kelasList);
     if (key === 'id_mapel') return row[key] === 'ALL' ? 'Semua Mapel' : (mapelList.find(m => m.id === row[key])?.nama || String(row[key] ?? '-'));
     return String(row[key] ?? '-');
   };
@@ -944,9 +970,13 @@ export function GenericView({ menu }: { menu: string }) {
     }
 
     if (c === 'id_kelas') {
+      const formattedKelas = formatExamClassNames(row[c], kelasList);
       return (
-        <span className={`${isMobile ? 'break-words' : 'truncate max-w-[200px] inline-block align-bottom'} font-medium text-slate-700`}>
-          {row[c] === 'ALL' ? 'Semua Kelas' : (kelasList.find(k => k.id === row[c])?.nama || row[c])}
+        <span
+          title={formattedKelas}
+          className={`${isMobile ? 'break-words' : 'truncate max-w-[200px] inline-block align-bottom'} font-medium text-slate-700`}
+        >
+          {formattedKelas}
         </span>
       );
     }
@@ -1805,13 +1835,13 @@ export function GenericView({ menu }: { menu: string }) {
               })()}
             </div>
             
-            {kunciModalUjian.id_kelas === 'ALL' && (
+            {hasPerClassKunciMode(kunciModalUjian) && (
               <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl mb-4">
                 <label className="block text-xs font-bold text-violet-600 uppercase tracking-wider mb-2">
                   Pilih Kelas untuk Kunci Jawaban
                 </label>
                 {(() => {
-                  const eligibleClasses = kelasList.filter(kls => kunciModalUjian.link_soal_kelas && kunciModalUjian.link_soal_kelas[kls.id]);
+                  const eligibleClasses = getEligibleKunciClasses(kunciModalUjian);
                   if (eligibleClasses.length === 0) {
                     return (
                       <p className="text-xs text-red-500 font-semibold italic">
@@ -1840,7 +1870,7 @@ export function GenericView({ menu }: { menu: string }) {
             )}
 
             <div className="flex-1 overflow-y-auto mb-6 pr-2 custom-scrollbar">
-              {kunciModalUjian.id_kelas === 'ALL' && !selectedKelasId ? (
+              {hasPerClassKunciMode(kunciModalUjian) && !selectedKelasId ? (
                 <div className="text-center py-12 text-slate-400 text-sm">
                   Silakan isi link soal kelas terlebih dahulu di detail ujian agar kelas tersebut dapat dikonfigurasi kunci jawabannya.
                 </div>
@@ -1993,7 +2023,7 @@ export function GenericView({ menu }: { menu: string }) {
               <button 
                 type="button"
                 onClick={handleSaveKunci}
-                disabled={kunciModalUjian.id_kelas === 'ALL' && !selectedKelasId}
+                disabled={hasPerClassKunciMode(kunciModalUjian) && !selectedKelasId}
                 className="w-full sm:w-auto px-6 py-3 min-h-[44px] bg-violet-600 text-white font-semibold rounded-full hover:bg-violet-700 btn-touch shadow-[0_4px_15px_rgba(139,92,246,0.3)] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Simpan Kunci & Bobot

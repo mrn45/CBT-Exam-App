@@ -6,6 +6,7 @@ import { toast } from './ui/Toast';
 import { KelasRecord, UjianRecord } from '../lib/comprehension';
 import { api } from '../lib/api';
 import { useApp } from '../lib/context';
+import { isExamMultiClass } from '../lib/examClasses';
 
 interface CPRecord {
   id: string;
@@ -49,7 +50,7 @@ export function MateriSoalModal({
   const totalSoal = Number(selectedUjian?.jml_soal) || 0;
 
   const isPerKelasKeyMode = useMemo(() => {
-    if (!selectedUjian || selectedUjian.id_kelas !== 'ALL') return false;
+    if (!selectedUjian || !isExamMultiClass(selectedUjian.id_kelas)) return false;
     return Boolean(
       selectedUjian.kunci_jawaban_kelas &&
       Object.keys(selectedUjian.kunci_jawaban_kelas).length > 0

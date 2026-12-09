@@ -15,6 +15,7 @@ import {
   evaluateTokenVerification,
   sanitizeSettingsPayload
 } from './tokenSettings';
+import { examMatchesClass, isExamMultiClass } from './examClasses';
 
 const dPDF = 'data:application/pdf;base64,JVBERi0xLjcKCjEgMCBvYmogICUgZW50cnkgcG9pbnQKPDwKICAvVHlwZSAvQ2F0YWxvZwogIC9QYWdlcyAyIDAgUgo+PgplbmRvYmoKCjIgMCBvYmoKPDwKICAvVHlwZSAvUGFnZXMKICAvTWVkaWFCb3ggWyAwIDAgMjAwIDIwMCBdCiAgL0NvdW50IDEKICAvS2lkcyBbIDMgMCBSIF0KPj4KZW5kb2JqCgozIDAgb2JqCjw8CiAgL1R5cGUgL1BhZ2UKICAvUGFyZW50IDIgMCBSCiAgL1Jlc291cmNlcyA8PAogICAgL0ZvbnQgPDwKICAgICAgL0YxIDQgMCBSCgogICAgPj4KICA+PgogIC9Db250ZW50cyA1IDAgUgo+PgplbmRvYmoKCjQgMCBvYmoKPDwKICAvVHlwZSAvRm9udAogIC9TdWJ0eXBlIC9UeXBlMQogIC9CYXNlRm9udCAvVGltZXMtUm9tYW4KPj4KZW5kb2JqCgo1IDAgb2JqICAlIHBhZ2UgY29udGVudAo8PAogIC9MZW5ndGggNDQKPj4Kc3RyZWFtCkJUCjcwIDUwIFRECi9GMSAxMiBUZgooSGVsbG8sIHdvcmxkISkgVGoKRVQKZW5kc3RyZWFtCmVuZG9iagoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDEwIDAwMDAwIG4gCjAwMDAwMDAwNjggMDAwMDAgbiAKMDAwMDAwMDE2NyAwMDAwMCBuIAowMDAwMDAwMjk2IDAwMDAwIG4gCjAwMDAwMDAzODQgMDAwMDAgbiAKdHJhaWxlcgo8PAogIC9TaXplIDYKICAvUk9PVCAxIDAgUgo+PgpzdGFydHhyZWYKNDc5CiUlRU9GCg==';
 const pastTimeStr = new Date(Date.now() - 3600000).toISOString().slice(0, 16);
@@ -454,7 +455,7 @@ class FirestoreAPI {
         const studentId = normalizeId(payload.id_siswa);
         const studentKelasId = normalizeId(payload.id_kelas);
         
-        const exams = stUj.filter((u:any) => normalizeId(u.status) === 'Aktif' && (normalizeId(u.id_kelas) === 'ALL' || normalizeId(u.id_kelas) === studentKelasId)).map((u:any) => {
+        const exams = stUj.filter((u:any) => normalizeId(u.status) === 'Aktif' && examMatchesClass(u.id_kelas, studentKelasId)).map((u:any) => {
           const examId = normalizeId(u.id);
           const matchedNilai = stNilai.find((n:any) => normalizeId(n.id_ujian) === examId && normalizeId(n.id_siswa) === studentId);
           const matchedProg = stProg.find((pr:any) => normalizeId(pr.id_ujian) === examId && normalizeId(pr.id_siswa) === studentId);
@@ -946,7 +947,7 @@ class FirestoreAPI {
         if (ujianDoc.exists()) {
           const uData = ujianDoc.data();
           const kelasId = normalizeId(payload.id_kelas);
-          if (normalizeId(uData.id_kelas) === 'ALL' && kelasId && uData.kunci_jawaban_kelas?.[kelasId]) {
+          if (isExamMultiClass(uData.id_kelas) && kelasId && uData.kunci_jawaban_kelas?.[kelasId]) {
             kunciJawaban = uData.kunci_jawaban_kelas[kelasId] || {};
             bobotJawaban = uData.bobot_jawaban_kelas?.[kelasId] || {};
             jenisSoalMap = uData.jenis_soal_kelas?.[kelasId] || {};

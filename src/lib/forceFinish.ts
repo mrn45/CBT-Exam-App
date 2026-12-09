@@ -1,4 +1,5 @@
 import { gradeObjectiveAnswers, JenisSoal } from './questionTypes';
+import { isExamMultiClass } from './examClasses';
 import { isCheatingStatus } from './examSecurity';
 import { normalizeId } from './examMonitoring';
 
@@ -112,7 +113,7 @@ export function resolveExamGradingConfig(
 
   const normKelas = normalizeId(kelasId);
   const useClassOverride =
-    normalizeId(ujianData.id_kelas) === 'ALL' &&
+    isExamMultiClass(ujianData.id_kelas) &&
     normKelas !== '' &&
     Boolean(ujianData.kunci_jawaban_kelas?.[normKelas]);
 

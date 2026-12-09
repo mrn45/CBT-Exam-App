@@ -13,6 +13,7 @@ import {
   resolveExamPdfUrl
 } from '../lib/soalPreview';
 import { parseAnswerOptions } from '../lib/questionTypes';
+import { isExamMultiClass, parseExamClassIds } from '../lib/examClasses';
 import {
   BookOpen,
   Check,
@@ -195,7 +196,9 @@ export function PreviewSoalView() {
 
   const effectiveKelasId =
     selectedKelasId ||
-    (activeExam?.id_kelas && activeExam.id_kelas !== 'ALL' ? activeExam.id_kelas : '');
+    (activeExam?.id_kelas && !isExamMultiClass(activeExam.id_kelas)
+      ? parseExamClassIds(activeExam.id_kelas)[0] || ''
+      : '');
 
   const pdfInfo = useMemo(
     () => resolveExamPdfUrl(activeExam, effectiveKelasId || undefined),
