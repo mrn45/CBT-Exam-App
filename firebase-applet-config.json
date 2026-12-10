@@ -1,10 +1,12 @@
 {
-  "projectId": "balmy-simplicity-c8gvj",
-  "appId": "1:983351224519:web:15247b21788925941db6e2",
-  "apiKey": "AIzaSyAcVQjkuoNs7l6pp5CoocquyE94sKEvXPA",
-  "authDomain": "balmy-simplicity-c8gvj.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-1b6df4a6-59f0-4e31-ba5c-cbb301835a73",
-  "storageBucket": "balmy-simplicity-c8gvj.firebasestorage.app",
-  "messagingSenderId": "983351224519",
-  "measurementId": ""
+  "projectId": "gen-lang-client-0762317755",
+  "appId": "1:786662850183:web:18b999225eed055cb4c222",
+  "apiKey": "AIzaSyBb_3egemM1HPO5wtSzSe00V99jdghF1mg",
+  "authDomain": "gen-lang-client-0762317755.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-cbtexamapp-ed23fe09-1986-4fdd-b143-b4e9fe34a71b",
+  "storageBucket": "gen-lang-client-0762317755.firebasestorage.app",
+  "messagingSenderId": "786662850183",
+  "measurementId": "",
+  "oAuthClientId": "786662850183-dectnjmtbpnmhfm0c5j02amlq7h1b500.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }

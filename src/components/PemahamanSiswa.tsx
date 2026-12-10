@@ -1,6 +1,5 @@
-import { useState, useEffect, useMemo } from 'react';
-import { collection, onSnapshot } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import { api } from '../lib/api';
 import { useApp } from '../lib/context';
 import { toast } from './ui/Toast';
 import * as XLSX from 'xlsx';
@@ -105,87 +104,33 @@ export function PemahamanSiswa() {
   const [expandedMateri, setExpandedMateri] = useState<Record<string, boolean>>({});
   const [isMateriModalOpen, setIsMateriModalOpen] = useState(false);
 
-  useEffect(() => {
-    let loadedCount = 0;
-    const totalCollections = 6;
-    const markLoaded = () => {
-      loadedCount += 1;
-      if (loadedCount >= totalCollections) {
-        setLoading(false);
-      }
-    };
-
-    const unsubs = [
-      onSnapshot(
-        collection(db, 'ujian'),
-        snap => {
-          setUjianList(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-          markLoaded();
-        },
-        err => {
-          console.warn('Snapshot error (ujian):', err);
-          markLoaded();
-        }
-      ),
-      onSnapshot(
-        collection(db, 'kelas'),
-        snap => {
-          setKelasList(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-          markLoaded();
-        },
-        err => {
-          console.warn('Snapshot error (kelas):', err);
-          markLoaded();
-        }
-      ),
-      onSnapshot(
-        collection(db, 'mapel'),
-        snap => {
-          setMapelList(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-          markLoaded();
-        },
-        err => {
-          console.warn('Snapshot error (mapel):', err);
-          markLoaded();
-        }
-      ),
-      onSnapshot(
-        collection(db, 'siswa'),
-        snap => {
-          setSiswaList(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-          markLoaded();
-        },
-        err => {
-          console.warn('Snapshot error (siswa):', err);
-          markLoaded();
-        }
-      ),
-      onSnapshot(
-        collection(db, 'nilai'),
-        snap => {
-          setNilaiList(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-          markLoaded();
-        },
-        err => {
-          console.warn('Snapshot error (nilai):', err);
-          markLoaded();
-        }
-      ),
-      onSnapshot(
-        collection(db, 'capaian_pembelajaran'),
-        snap => {
-          setCpList(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-          markLoaded();
-        },
-        err => {
-          console.warn('Snapshot error (cp):', err);
-          markLoaded();
-        }
-      )
-    ];
-
-    return () => unsubs.forEach(u => u());
+  const loadReportData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [ujianRes, kelasRes, mapelRes, siswaRes, nilaiRes, cpRes] = await Promise.all([
+        api.call('get_ujian'),
+        api.call('get_kelas'),
+        api.call('get_mapel'),
+        api.call('get_siswa'),
+        api.call('get_rekap'),
+        api.call('get_all_cp'),
+      ]);
+      setUjianList(ujianRes.data || []);
+      setKelasList(kelasRes.data || []);
+      setMapelList(mapelRes.data || []);
+      setSiswaList(siswaRes.data || []);
+      setNilaiList(nilaiRes.data || []);
+      setCpList(cpRes.data || []);
+    } catch (err) {
+      console.warn('Gagal memuat analisis pemahaman siswa:', err);
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadReportData();
+  }, [loadReportData]);
 
   const isTeacher = user?.role === 'Pengawas' || user?.role === 'Guru';
   const teacherMengajar = isTeacher ? user?.mengajar : undefined;
@@ -1179,6 +1124,7 @@ export function PemahamanSiswa() {
         kelasList={scopedKelasList}
         cpList={cpList}
         defaultUjianId={filterUjian}
+        onSaved={loadReportData}
       />
     </div>
   );

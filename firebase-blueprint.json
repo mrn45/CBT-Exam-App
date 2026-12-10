@@ -2,52 +2,36 @@
   "entities": {
     "Setting": {
       "title": "Setting",
-      "description": "Global Settings",
+      "description": "Global Settings and Kartu Ujian Settings",
       "type": "object",
       "properties": {
-        "appName": { "type": "string" },
-        "adminName": { "type": "string" },
-        "current_token": { "type": "string" },
+        "appName": { "type": "string", "maxLength": 120 },
+        "adminName": { "type": "string", "maxLength": 120 },
+        "current_token": { "type": "string", "maxLength": 20 },
         "token_expiry": { "type": "number" },
-        "namaSekolah": { "type": "string" },
+        "namaSekolah": { "type": "string", "maxLength": 200 },
         "auto_katrol_kkm": { "type": "boolean" },
-        "logo_instansi": { "type": "string" }
-      },
-      "required": ["appName"]
-    },
-    "KartuUjianSetting": {
-      "title": "KartuUjianSetting",
-      "description": "Exam Card Layout & Signature Settings (stored at settings/kartu_ujian)",
-      "type": "object",
-      "properties": {
-        "header_kartu": { "type": "string" },
-        "kop_kartu": { "type": "string" },
-        "nama_sekolah": { "type": "string" },
-        "nama_ujian": { "type": "string" },
-        "jenis_ujian": { "type": "string" },
-        "tahun_pelajaran": { "type": "string" },
-        "ukuran_kertas": { "type": "string", "enum": ["A4", "F4"] },
-        "logo_kop": { "type": "string" },
-        "kota_tanggal": { "type": "string" },
-        "jabatan_ttd": { "type": "string" },
-        "nama_kepala_sekolah": { "type": "string" },
-        "nip_kepala_sekolah": { "type": "string" },
-        "ttd_kepala_sekolah": { "type": "string" }
+        "logo_instansi": { "type": "string", "maxLength": 500000 },
+        "fitur_katrol": { "type": "boolean" },
+        "tampilkan_jawaban_benar": { "type": "boolean" },
+        "fitur_token": { "type": "boolean" },
+        "updatedAt": { "type": "number" }
       }
     },
     "User": {
       "title": "User",
-      "description": "User Document",
+      "description": "User Document (Admin / User credentials)",
       "type": "object",
       "properties": {
-        "username": { "type": "string" },
-        "password": { "type": "string" },
-        "role": { "type": "string", "enum": ["Admin", "Pengawas", "Siswa"] },
-        "nama": { "type": "string" },
-        "id_kelas": { "type": "string" },
-        "id_mapel": { "type": "string" },
-        "nis": { "type": "string" },
-        "nip": { "type": "string" }
+        "id": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 120 },
+        "password": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["Admin", "Pengawas", "Guru", "Siswa"] },
+        "nama": { "type": "string", "maxLength": 200 },
+        "id_kelas": { "type": "string", "maxLength": 128 },
+        "id_mapel": { "type": "string", "maxLength": 128 },
+        "nis": { "type": "string", "maxLength": 64 },
+        "nip": { "type": "string", "maxLength": 64 }
       },
       "required": ["username", "role", "nama"]
     },
@@ -56,7 +40,9 @@
       "description": "Class Room",
       "type": "object",
       "properties": {
-        "nama": { "type": "string" }
+        "id": { "type": "string", "maxLength": 128 },
+        "nama": { "type": "string", "maxLength": 120 },
+        "tingkat": { "type": "string", "maxLength": 40 }
       },
       "required": ["nama"]
     },
@@ -65,33 +51,82 @@
       "description": "Mata Pelajaran",
       "type": "object",
       "properties": {
-        "nama": { "type": "string" }
+        "id": { "type": "string", "maxLength": 128 },
+        "nama": { "type": "string", "maxLength": 160 },
+        "kategori": { "type": "string", "maxLength": 100 }
       },
       "required": ["nama"]
+    },
+    "Guru": {
+      "title": "Guru",
+      "description": "Teacher / Proctor account",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nama": { "type": "string", "maxLength": 200 },
+        "username": { "type": "string", "maxLength": 120 },
+        "password": { "type": "string", "maxLength": 200 },
+        "nip": { "type": "string", "maxLength": 64 },
+        "mengajar": { "type": "array" }
+      },
+      "required": ["nama", "username"]
+    },
+    "Siswa": {
+      "title": "Siswa",
+      "description": "Student account",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nama": { "type": "string", "maxLength": 200 },
+        "username": { "type": "string", "maxLength": 120 },
+        "password": { "type": "string", "maxLength": 200 },
+        "nis": { "type": "string", "maxLength": 64 },
+        "id_kelas": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["nama", "username"]
+    },
+    "CapaianPembelajaran": {
+      "title": "CapaianPembelajaran",
+      "description": "Tujuan Pembelajaran per mapel dan kelas",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "id_mapel": { "type": "string", "maxLength": 128 },
+        "id_kelas": { "type": "string", "maxLength": 128 },
+        "capaian_pembelajaran": { "type": "string", "maxLength": 500 },
+        "deskripsi": { "type": "string", "maxLength": 2000 }
+      },
+      "required": ["id_mapel", "id_kelas", "capaian_pembelajaran"]
     },
     "Ujian": {
       "title": "Ujian",
       "description": "Ujian Schedule",
       "type": "object",
       "properties": {
-        "id_mapel": { "type": "string" },
-        "id_kelas": { "type": "string" },
-        "judul": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "id_mapel": { "type": "string", "maxLength": 128 },
+        "id_kelas": { "type": "string", "maxLength": 1000 },
+        "judul": { "type": "string", "maxLength": 250 },
         "durasi": { "type": "number" },
+        "durasi_menit": { "type": "number" },
         "target_nilai": { "type": "number" },
-        "status": { "type": "string", "enum": ["Aktif", "Draft", "Sembunyi", "Selesai"] },
-        "file_pdf": { "type": "string" },
+        "nilai_kkm": { "type": "number" },
+        "status": { "type": "string", "maxLength": 40 },
+        "file_pdf": { "type": "string", "maxLength": 900000 },
         "jml_soal": { "type": "number" },
         "jml_opsi": { "type": "number" },
         "jml_essay": { "type": "number" },
-        "waktu_mulai": { "type": "string" },
+        "waktu_mulai": { "type": "string", "maxLength": 64 },
         "min_kumpul": { "type": "number" },
         "kunci_jawaban": { "type": "object" },
         "kunci_jawaban_kelas": { "type": "object" },
+        "bobot_jawaban": { "type": "object" },
+        "bobot_jawaban_kelas": { "type": "object" },
         "jenis_soal": { "type": "object" },
         "jenis_soal_kelas": { "type": "object" },
         "materi_soal": { "type": "object" },
-        "materi_soal_kelas": { "type": "object" }
+        "materi_soal_kelas": { "type": "object" },
+        "link_soal_kelas": { "type": "object" }
       },
       "required": ["judul", "id_mapel"]
     },
@@ -100,29 +135,45 @@
       "description": "Soal items for Ujian",
       "type": "object",
       "properties": {
-        "id_ujian": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "id_ujian": { "type": "string", "maxLength": 128 },
         "nomor": { "type": "number" },
-        "jawaban": { "type": "string" },
+        "pertanyaan": { "type": "string", "maxLength": 10000 },
+        "opsi_a": { "type": "string", "maxLength": 2000 },
+        "opsi_b": { "type": "string", "maxLength": 2000 },
+        "opsi_c": { "type": "string", "maxLength": 2000 },
+        "opsi_d": { "type": "string", "maxLength": 2000 },
+        "opsi_e": { "type": "string", "maxLength": 2000 },
+        "jawaban_benar": { "type": "string", "maxLength": 50 },
+        "jawaban": { "type": "string", "maxLength": 50 },
         "tipe": { "type": "string", "enum": ["PG", "Essay"] }
       },
-      "required": ["id_ujian", "nomor"]
+      "required": ["id_ujian"]
     },
     "Nilai": {
       "title": "Nilai",
       "description": "Exam result per student",
       "type": "object",
       "properties": {
-        "id_ujian": { "type": "string" },
-        "id_siswa": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "id_ujian": { "type": "string", "maxLength": 128 },
+        "id_siswa": { "type": "string", "maxLength": 128 },
+        "nilai_pg": { "type": "number" },
         "nilai_asli": { "type": "number" },
         "nilai_katrol": { "type": "number" },
-        "status": { "type": "string" },
-        "jawaban_essay": { "type": "string" },
-        "status_koreksi": { "type": "string" },
+        "nilai_harian": { "type": "number" },
+        "nilai_tugas": { "type": "number" },
+        "nilai_essay": { "type": "number" },
+        "benar_pg": { "type": "number" },
+        "status": { "type": "string", "maxLength": 64 },
+        "jawaban_essay": { "type": "string", "maxLength": 200000 },
+        "status_koreksi": { "type": "string", "maxLength": 64 },
+        "dipaksa_selesai": { "type": "boolean" },
         "pelanggaran": { "type": "number" },
         "terindikasi_curang": { "type": "boolean" },
-        "alasan_pelanggaran": { "type": "string" },
-        "createdAt": { "type": "number", "description": "Timestamp when the exam was completed" }
+        "alasan_pelanggaran": { "type": "string", "maxLength": 1000 },
+        "forcedAt": { "type": "number" },
+        "createdAt": { "type": "number" }
       },
       "required": ["id_ujian", "id_siswa"]
     },
@@ -131,25 +182,47 @@
       "description": "Exam progress per student",
       "type": "object",
       "properties": {
-        "id_ujian": { "type": "string" },
-        "id_siswa": { "type": "string" },
-        "status": { "type": "string" },
+        "id": { "type": "string", "maxLength": 256 },
+        "id_ujian": { "type": "string", "maxLength": 128 },
+        "id_siswa": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "maxLength": 64 },
         "terjawab": { "type": "number" },
+        "total_soal": { "type": "number" },
+        "jawaban_sementara": { "type": "object" },
+        "force_submit": { "type": "boolean" },
+        "dipaksa_selesai": { "type": "boolean" },
         "pelanggaran": { "type": "number" },
         "terindikasi_curang": { "type": "boolean" },
-        "alasan_pelanggaran": { "type": "string" }
+        "alasan_pelanggaran": { "type": "string", "maxLength": 1000 },
+        "started_at": { "type": "number" },
+        "reopened_at": { "type": "number" },
+        "last_violation_at": { "type": "number" },
+        "updatedAt": { "type": "number" }
       },
       "required": ["id_ujian", "id_siswa"]
+    },
+    "LogAktivitas": {
+      "title": "LogAktivitas",
+      "description": "System and user activity logs",
+      "type": "object",
+      "properties": {
+        "id_user": { "type": "string", "maxLength": 128 },
+        "nama_user": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "maxLength": 40 },
+        "aktivitas": { "type": "string", "maxLength": 1000 },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["nama_user", "role", "aktivitas", "timestamp"]
     }
   },
   "firestore": {
     "settings": {
       "schema": { "$ref": "#/entities/Setting" },
-      "description": "Global Settings Collection"
+      "description": "Global Settings and Kartu Ujian Settings Collection"
     },
     "users": {
       "schema": { "$ref": "#/entities/User" },
-      "description": "Users Collection (Admin, Siswa, Guru)"
+      "description": "Admin / User Accounts Collection"
     },
     "kelas": {
       "schema": { "$ref": "#/entities/Kelas" },
@@ -159,21 +232,37 @@
       "schema": { "$ref": "#/entities/Mapel" },
       "description": "Mapel Collection"
     },
+    "guru": {
+      "schema": { "$ref": "#/entities/Guru" },
+      "description": "Guru / Pengawas Collection"
+    },
+    "siswa": {
+      "schema": { "$ref": "#/entities/Siswa" },
+      "description": "Siswa Collection"
+    },
+    "capaian_pembelajaran": {
+      "schema": { "$ref": "#/entities/CapaianPembelajaran" },
+      "description": "Tujuan Pembelajaran (TP) Collection"
+    },
     "ujian": {
       "schema": { "$ref": "#/entities/Ujian" },
       "description": "Ujian Collection"
     },
     "soal": {
       "schema": { "$ref": "#/entities/Soal" },
-      "description": "Soal Collection"
+      "description": "Bank Soal Collection"
     },
     "nilai": {
       "schema": { "$ref": "#/entities/Nilai" },
-      "description": "Nilai Collection"
+      "description": "Rekap Nilai Collection"
     },
     "progres": {
       "schema": { "$ref": "#/entities/Progres" },
-      "description": "Progres Collection"
+      "description": "Live Exam Progres Collection"
+    },
+    "log_aktivitas": {
+      "schema": { "$ref": "#/entities/LogAktivitas" },
+      "description": "Activity Logs Collection"
     }
   }
 }

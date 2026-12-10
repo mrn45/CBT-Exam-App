@@ -25,7 +25,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let unsub: (() => void) | null = null;
-    refreshSettings();
     api
       .subscribe('get_settings', {}, (liveSettings) => {
         if (liveSettings) setSettings(liveSettings);
@@ -33,7 +32,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       .then((u) => {
         if (typeof u === 'function') unsub = u;
       })
-      .catch(() => {});
+      .catch(() => {
+        refreshSettings();
+      });
 
     return () => {
       if (typeof unsub === 'function') unsub();

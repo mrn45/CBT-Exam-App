@@ -13,6 +13,8 @@ import {
   Layers,
   CheckSquare,
   Square,
+  ArrowRight,
+  DatabaseBackup,
 } from 'lucide-react';
 import { useApp } from '../lib/context';
 import { api } from '../lib/api';
@@ -28,10 +30,13 @@ import {
   BackupProgressState,
   DatabaseCountSummary,
   LastBackupMeta,
+  LegacyMigrationResult,
   RestoreExecutionResult,
   exportFullDatabaseBackup,
   fetchDatabaseCounts,
+  getDatabaseMigrationMetadata,
   getLastBackupMeta,
+  migrateFromLegacyDatabase,
   restoreDatabaseFromBackup,
   triggerJsonFileDownload,
 } from '../lib/backupService';
@@ -90,6 +95,16 @@ export function BackupRestorePanel() {
   const [isRestoring, setIsRestoring] = useState(false);
   const [restoreProgress, setRestoreProgress] = useState<BackupProgressState | null>(null);
   const [lastRestoreResult, setLastRestoreResult] = useState<RestoreExecutionResult | null>(null);
+
+  // Legacy DB -> New DB direct migration state
+  const migrationMeta = useMemo(() => getDatabaseMigrationMetadata(), []);
+  const [isMigrating, setIsMigrating] = useState(false);
+  const [migrationProgress, setMigrationProgress] = useState<BackupProgressState | null>(null);
+  const [migrationResult, setMigrationResult] = useState<LegacyMigrationResult | null>(null);
+  const [migrationError, setMigrationError] = useState<string | null>(null);
+  const [downloadCopyBeforeMigrate, setDownloadCopyBeforeMigrate] = useState(true);
+  const [migrationMode, setMigrationMode] = useState<RestoreMode>('replace');
+  const [showMigrateConfirmModal, setShowMigrateConfirmModal] = useState(false);
 
   const loadCounts = async () => {
     setLoadingCounts(true);
@@ -253,6 +268,7 @@ export function BackupRestorePanel() {
       });
 
       setLastRestoreResult(result);
+      api.invalidateCache();
 
       await refreshSettings();
       await loadCounts();
@@ -275,10 +291,245 @@ export function BackupRestorePanel() {
     }
   };
 
-  const busy = isBackingUp || isRestoring;
+  const handleExecuteLegacyMigration = async () => {
+    if (isMigrating || isBackingUp || isRestoring) return;
+    setShowMigrateConfirmModal(false);
+    setIsMigrating(true);
+    setMigrationError(null);
+    setMigrationResult(null);
+    setMigrationProgress({
+      phase: 'reading',
+      currentStep: 0,
+      totalSteps: BACKUP_COLLECTIONS.length,
+      collectionLabel: 'Menghubungkan...',
+      detail: 'Menghubungkan ke database lama untuk membaca seluruh koleksi...',
+    });
+
+    try {
+      const result = await migrateFromLegacyDatabase({
+        exportedBy: user?.nama || user?.username || 'Administrator',
+        appName: settings?.appName || 'CBT SMART APP',
+        schoolName: settings?.namaSekolah || '',
+        mode: migrationMode,
+        downloadJsonCopy: downloadCopyBeforeMigrate,
+        onProgress: (p) => setMigrationProgress(p),
+      });
+
+      setMigrationResult(result);
+      api.invalidateCache();
+      await refreshSettings();
+      await loadCounts();
+      setLastBackup(getLastBackupMeta());
+
+      api.call('add_activity_log', {
+        id_user: user?.id || user?.username || 'admin',
+        nama_user: user?.nama || user?.username || 'Administrator',
+        role: user?.role || 'Admin',
+        aktivitas: `Migrasi database lama -> baru selesai (${result.writtenDocuments} dokumen dari ${result.restoredCollections} koleksi)`,
+      }).catch(() => {});
+
+      toast(
+        `Migrasi selesai sempurna! ${result.writtenDocuments.toLocaleString('id-ID')} dokumen dipindahkan ke database baru.`,
+        'success'
+      );
+    } catch (err: any) {
+      const msg = err?.message || 'Gagal memindahkan data dari database lama.';
+      setMigrationError(msg);
+      toast('Migrasi gagal: ' + msg, 'error');
+    } finally {
+      setIsMigrating(false);
+    }
+  };
+
+  const busy = isBackingUp || isRestoring || isMigrating;
 
   return (
     <div className="w-full space-y-5 sm:space-y-6" data-testid="backup-restore-panel">
+      {/* SECTION 0: DIRECT LEGACY -> NEW DATABASE MIGRATION */}
+      <div className="bg-white border-2 border-violet-200 rounded-3xl sm:rounded-[2rem] p-5 sm:p-8 relative overflow-hidden">
+        <div className="absolute top-0 right-0 w-72 h-72 bg-violet-500/10 blur-[90px] pointer-events-none" />
+
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-5 relative z-10">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 bg-violet-600 text-white rounded-xl flex items-center justify-center shrink-0 shadow-[0_4px_14px_rgba(124,58,237,0.3)]">
+              <DatabaseBackup className="w-5 h-5 sm:w-6 sm:h-6" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight">
+                  Migrasi Data dari Database Lama
+                </h3>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-md bg-violet-100 text-violet-700 border border-violet-200">
+                  1-Klik Pindah Lengkap
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-500 mt-1 leading-relaxed">
+                Menyalin seluruh 12 koleksi data (pengaturan, akun, guru, siswa, kelas, mapel, TP, ujian, soal, nilai, progres &amp; log) dari project database lama langsung ke database project baru ini dengan ID dokumen yang identik.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Source -> Target Visualization */}
+        <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-center gap-3 mb-5 relative z-10">
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              Database Sumber (Lama)
+            </p>
+            <p className="text-xs font-bold text-slate-800 mt-1 truncate">
+              Project: {migrationMeta.legacy.projectId}
+            </p>
+            <p className="text-[11px] font-mono text-slate-500 truncate mt-0.5">
+              {migrationMeta.legacy.databaseId}
+            </p>
+          </div>
+
+          <div className="hidden md:flex w-9 h-9 rounded-full bg-violet-100 text-violet-700 items-center justify-center shrink-0">
+            <ArrowRight className="w-4 h-4" />
+          </div>
+
+          <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+              Database Tujuan (Aktif Saat Ini)
+            </p>
+            <p className="text-xs font-bold text-emerald-950 mt-1 truncate">
+              Project: {migrationMeta.active.projectId}
+            </p>
+            <p className="text-[11px] font-mono text-emerald-700 truncate mt-0.5">
+              {migrationMeta.active.databaseId}
+            </p>
+          </div>
+        </div>
+
+        {/* Migration options */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5 relative z-10">
+          <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer hover:border-violet-300 transition-colors">
+            <input
+              type="checkbox"
+              checked={downloadCopyBeforeMigrate}
+              onChange={(e) => setDownloadCopyBeforeMigrate(e.target.checked)}
+              disabled={busy}
+              className="mt-0.5 w-4 h-4 accent-violet-600 rounded shrink-0"
+            />
+            <span className="text-xs text-slate-700 leading-relaxed">
+              <strong className="block text-slate-900">Unduh cadangan JSON otomatis</strong>
+              Menyimpan salinan file backup database lama ke perangkat Anda saat migrasi berjalan.
+            </span>
+          </label>
+
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+            <div className="text-xs">
+              <strong className="block text-slate-900">Mode Penyalinan</strong>
+              <span className="text-slate-500">
+                {migrationMode === 'replace'
+                  ? 'Identik penuh (timpa & samakan seluruh isi)'
+                  : 'Gabung & timpa sesuai ID tanpa hapus data lokal'}
+              </span>
+            </div>
+            <select
+              aria-label="Mode migrasi database"
+              value={migrationMode}
+              onChange={(e) => setMigrationMode(e.target.value as RestoreMode)}
+              disabled={busy}
+              className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-violet-500 shrink-0"
+            >
+              <option value="replace">Identik Penuh</option>
+              <option value="merge">Gabung (Merge)</option>
+            </select>
+          </div>
+        </div>
+
+        {isMigrating && migrationProgress && (
+          <div className="mb-5 p-4 rounded-2xl bg-violet-50 border border-violet-200 relative z-10">
+            <div className="flex items-center justify-between text-xs font-semibold text-violet-900 mb-2 gap-2">
+              <span className="truncate">{migrationProgress.detail}</span>
+              <span className="shrink-0">
+                {Math.round(
+                  (migrationProgress.currentStep / Math.max(1, migrationProgress.totalSteps)) * 100
+                )}
+                %
+              </span>
+            </div>
+            <div className="w-full h-2.5 bg-violet-200/70 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-violet-600 transition-all duration-300"
+                style={{
+                  width: `${Math.round(
+                    (migrationProgress.currentStep / Math.max(1, migrationProgress.totalSteps)) * 100
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {migrationError && (
+          <div className="mb-5 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm flex items-start gap-2.5 relative z-10">
+            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-rose-600" />
+            <div>
+              <p className="font-semibold">Migrasi Database Belum Berhasil</p>
+              <p className="mt-0.5 leading-relaxed">{migrationError}</p>
+            </div>
+          </div>
+        )}
+
+        {migrationResult && !isMigrating && (
+          <div className="mb-5 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm space-y-2 relative z-10">
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Migrasi Database Berhasil Sempurna!</p>
+                <p className="text-emerald-800 mt-0.5">
+                  Sebanyak{' '}
+                  <strong>{migrationResult.writtenDocuments.toLocaleString('id-ID')} dokumen</strong>{' '}
+                  dari <strong>{migrationResult.restoredCollections} koleksi</strong> berhasil
+                  dipindahkan ke database project baru
+                  {migrationResult.backupDownloaded
+                    ? ` (cadangan JSON ${migrationResult.filename} juga telah diunduh)`
+                    : ''}
+                  .
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-emerald-200/70 text-[11px]">
+              {BACKUP_COLLECTIONS.map((c) => (
+                <div
+                  key={c.id}
+                  className="bg-white/80 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 border border-emerald-200/60"
+                >
+                  <span className="truncate text-slate-600">{c.label}</span>
+                  <span className="font-bold font-mono text-emerald-800 shrink-0">
+                    {(migrationResult.countsByCollection[c.id] || 0).toLocaleString('id-ID')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100 relative z-10">
+          <p className="text-xs text-slate-500">
+            Jika kuota database lama sedang habis hari ini, gunakan fitur Restore dari file JSON di bawah apabila Anda sudah menyimpan file backup sebelumnya.
+          </p>
+          <button
+            type="button"
+            data-testid="btn-migrate-legacy-db"
+            onClick={() => setShowMigrateConfirmModal(true)}
+            disabled={busy}
+            className="w-full sm:w-auto min-h-[46px] px-6 py-3 rounded-full bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-[0_4px_15px_rgba(124,58,237,0.3)] transition-colors disabled:opacity-60 shrink-0 cursor-pointer"
+          >
+            {isMigrating ? (
+              <>
+                <RefreshCw className="w-4 h-4 animate-spin" /> Memindahkan Data...
+              </>
+            ) : (
+              <>
+                <DatabaseBackup className="w-4 h-4" /> Pindahkan Semua Data Sekarang
+              </>
+            )}
+          </button>
+        </div>
+      </div>
       {/* SECTION 1: BACKUP DATABASE */}
       <div className="bg-white border border-slate-200 rounded-3xl sm:rounded-[2rem] p-5 sm:p-8 relative overflow-hidden">
         <div className="absolute top-0 right-0 w-64 h-64 bg-emerald-500/10 blur-[80px] pointer-events-none" />
@@ -862,6 +1113,78 @@ export function BackupRestorePanel() {
                 className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Ya, Mulai Restore
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* MIGRATION CONFIRMATION MODAL */}
+      {showMigrateConfirmModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          data-testid="migrate-confirm-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="migrate-confirm-title"
+        >
+          <div className="w-full max-w-md max-h-[92dvh] flex flex-col bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden">
+            <div className="p-5 sm:p-6 border-b border-slate-100 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-violet-50 text-violet-600 border border-violet-200 flex items-center justify-center shrink-0">
+                  <DatabaseBackup className="w-6 h-6" />
+                </div>
+                <div>
+                  <h4 id="migrate-confirm-title" className="text-base sm:text-lg font-bold text-slate-900">
+                    Mulai Migrasi Database?
+                  </h4>
+                  <p className="text-xs text-slate-500">Salin seluruh data dari project lama ke project baru</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMigrateConfirmModal(false)}
+                aria-label="Tutup dialog migrasi"
+                className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-3 text-xs sm:text-sm text-slate-600 leading-relaxed">
+              <div className="p-3.5 rounded-2xl bg-violet-50 border border-violet-200 text-xs text-violet-950 space-y-1">
+                <p>
+                  <strong>Sumber:</strong> {migrationMeta.legacy.projectId}
+                </p>
+                <p>
+                  <strong>Tujuan:</strong> {migrationMeta.active.projectId}
+                </p>
+                <p>
+                  <strong>Mode:</strong>{' '}
+                  {migrationMode === 'replace'
+                    ? 'Identik Penuh (12 koleksi disamakan dengan database lama)'
+                    : 'Gabung & Timpa (Merge)'}
+                </p>
+              </div>
+              <p>
+                Jangan tutup halaman ini selama proses migrasi berlangsung. Seluruh ID dokumen, nilai siswa, soal, akun guru/siswa, dan pengaturan akan disalin secara utuh.
+              </p>
+            </div>
+
+            <div className="p-4 sm:p-5 border-t border-slate-100 bg-slate-50/70 flex flex-col-reverse sm:flex-row justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowMigrateConfirmModal(false)}
+                className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-full bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-sm font-semibold transition-colors"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                data-testid="btn-confirm-migrate"
+                onClick={handleExecuteLegacyMigration}
+                className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-full bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold transition-colors cursor-pointer"
+              >
+                Ya, Pindahkan Sekarang
               </button>
             </div>
           </div>

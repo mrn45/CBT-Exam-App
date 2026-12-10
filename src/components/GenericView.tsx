@@ -6,7 +6,7 @@ import { Layers, Plus, Search, Download, Upload, RefreshCw, ShieldAlert, Check, 
 import { motion } from 'motion/react';
 import { GenericModal } from './GenericModal';
 import { db } from '../lib/firebase';
-import { deleteDoc, doc, updateDoc, collection, getDocs, query, where, setDoc } from 'firebase/firestore';
+import { deleteDoc, doc, updateDoc, collection, getDocs, query, where, setDoc, orderBy, limit } from 'firebase/firestore';
 import { isCheatingStatus, MAX_VIOLATION_WARNINGS } from '../lib/examSecurity';
 import { buildMonitorRows, computeMonitorAttendance, findStudentByAnyId, normalizeId } from '../lib/examMonitoring';
 import { isForceFinishedStatus } from '../lib/forceFinish';
@@ -51,8 +51,8 @@ export function GenericView({ menu }: { menu: string }) {
   const refreshMonitorMeta = async () => {
     try {
       const [nilaiSnap, logsSnap] = await Promise.all([
-        getDocs(collection(db, 'nilai')),
-        getDocs(collection(db, 'log_aktivitas'))
+        getDocs(query(collection(db, 'nilai'), limit(3000))),
+        getDocs(query(collection(db, 'log_aktivitas'), orderBy('timestamp', 'desc'), limit(250)))
       ]);
       setMonitorNilaiList(nilaiSnap.docs.map(d => ({ ...d.data(), id: d.id })));
       setMonitorLogs(logsSnap.docs.map(d => ({ ...d.data(), id: d.id })));
@@ -69,11 +69,13 @@ export function GenericView({ menu }: { menu: string }) {
     if (['data_cp', 'input_cp', 'rekap', 'katrol', 'monitor', 'data_guru', 'data_siswa', 'ujian', 'koreksi'].includes(menu)) {
       const fetchFilters = async () => {
         try {
-          const mapelSnap = await getDocs(collection(db, 'mapel'));
-          const kelasSnap = await getDocs(collection(db, 'kelas'));
-          const siswaSnap = await getDocs(collection(db, 'siswa'));
-          const ujianSnap = await getDocs(collection(db, 'ujian'));
-          let mList = mapelSnap.docs.map(d => ({ ...d.data(), id: d.id }));
+          const [mapelRes, kelasRes, siswaRes, ujianRes] = await Promise.all([
+            api.call('get_mapel'),
+            api.call('get_kelas'),
+            api.call('get_siswa'),
+            api.call('get_ujian'),
+          ]);
+          let mList = [...(mapelRes.data || [])];
           if (user?.role === 'Pengawas' && user?.mengajar && Array.isArray(user.mengajar)) {
             const allowedMapel = user.mengajar.map((m: any) => normalizeId(m.id_mapel));
             const isAllMapel = allowedMapel.includes('ALL');
@@ -82,7 +84,7 @@ export function GenericView({ menu }: { menu: string }) {
             }
           }
           setMapelList(mList);
-          let kList = kelasSnap.docs.map(d => ({ ...d.data(), id: d.id }));
+          let kList = [...(kelasRes.data || [])];
           if (user?.role === 'Pengawas' && user?.mengajar && Array.isArray(user.mengajar)) {
             const allowedKelas = user.mengajar.map((m: any) => normalizeId(m.id_kelas));
             const isAllKelas = allowedKelas.includes('ALL');
@@ -91,8 +93,8 @@ export function GenericView({ menu }: { menu: string }) {
             }
           }
           setKelasList(kList);
-          setSiswaList(siswaSnap.docs.map(d => ({ ...d.data(), id: d.id })));
-          setUjianList(ujianSnap.docs.map(d => ({ ...d.data(), id: d.id })));
+          setSiswaList(siswaRes.data || []);
+          setUjianList(ujianRes.data || []);
           if (menu === 'monitor') {
             await refreshMonitorMeta();
           }
@@ -452,6 +454,7 @@ export function GenericView({ menu }: { menu: string }) {
       }
       
       await updateDoc(ref, updates);
+      api.invalidateCache('ujian');
       toast('Kunci jawaban, jenis soal & bobot berhasil disimpan', 'success');
       setKunciModalUjian(null);
     } catch(err: any) {
@@ -470,6 +473,7 @@ export function GenericView({ menu }: { menu: string }) {
          for (const row of filteredData) {
             await deleteDoc(doc(db, getColName(), row.id));
          }
+         api.invalidateCache(getColName());
          toast('Semua data berhasil dikosongkan', 'success');
       } else if (deleteTarget.type === 'reset_semua') {
          for (const row of filteredData) {
@@ -485,6 +489,8 @@ export function GenericView({ menu }: { menu: string }) {
                  await deleteDoc(doc(db, 'nilai', d.id));
              }
          }
+         api.invalidateCache('progres');
+         api.invalidateCache('nilai');
          await refreshMonitorMeta();
          toast('Semua peserta berhasil direset', 'success');
       } else if (deleteTarget.type === 'selesai_paksa') {
@@ -504,6 +510,8 @@ export function GenericView({ menu }: { menu: string }) {
              aktivitas: `Menyelesaikan paksa ujian "${ujianTitle}" peserta ${matchedStudent?.nama || deleteTarget.id_siswa} (Dipaksa Selesai)`
            });
          }
+          api.invalidateCache('progres');
+          api.invalidateCache('nilai');
           await refreshMonitorMeta();
           if (!realTimeRefresh) {
             const fresh = await api.call('get_progres', {});
@@ -526,6 +534,8 @@ export function GenericView({ menu }: { menu: string }) {
               aktivitas: `Membuka kembali akses ujian "${ujianTitle}" peserta ${matchedStudent?.nama || deleteTarget.id_siswa} (seluruh jawaban tersimpan tetap dipertahankan)`
             });
           }
+          api.invalidateCache('progres');
+          api.invalidateCache('nilai');
           await refreshMonitorMeta();
           if (!realTimeRefresh) {
             const fresh = await api.call('get_progres', {});
@@ -550,10 +560,13 @@ export function GenericView({ menu }: { menu: string }) {
          for (const d of qs.docs) {
              await deleteDoc(doc(db, 'nilai', d.id));
          }
+         api.invalidateCache('progres');
+         api.invalidateCache('nilai');
          await refreshMonitorMeta();
          toast('Siswa berhasil direset dan dapat mengerjakan ulang ujian', 'success');
       } else {
          await deleteDoc(doc(db, getColName(), deleteTarget.id));
+         api.invalidateCache(getColName());
          toast('Data terhapus', 'success');
       }
     } catch (e: any) {
@@ -642,6 +655,7 @@ export function GenericView({ menu }: { menu: string }) {
                }
             }
             
+            api.invalidateCache(colName);
             toast(`Berhasil mengimpor ${count} data ${title}.`, 'success');
           };
           reader.readAsArrayBuffer(file);
@@ -923,6 +937,7 @@ export function GenericView({ menu }: { menu: string }) {
                 const newStatus = valLower === 'aktif' ? 'Non-Aktif' : 'Aktif';
                 const ref = doc(db, getColName(), row.id);
                 await updateDoc(ref, { status: newStatus });
+                api.invalidateCache(getColName());
                 if (user) {
                   api.call('add_activity_log', {
                     id_user: user.id || user.username,

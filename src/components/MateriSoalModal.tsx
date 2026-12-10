@@ -23,6 +23,7 @@ interface MateriSoalModalProps {
   kelasList: KelasRecord[];
   cpList: CPRecord[];
   defaultUjianId?: string;
+  onSaved?: () => void;
 }
 
 export function MateriSoalModal({
@@ -31,7 +32,8 @@ export function MateriSoalModal({
   ujianList,
   kelasList,
   cpList,
-  defaultUjianId
+  defaultUjianId,
+  onSaved
 }: MateriSoalModalProps) {
   const { user } = useApp();
   const [selectedUjianId, setSelectedUjianId] = useState<string>('');
@@ -162,6 +164,8 @@ export function MateriSoalModal({
         });
       }
 
+      api.invalidateCache('ujian');
+      onSaved?.();
       toast('Pemetaan materi per soal berhasil disimpan', 'success');
       onClose();
     } catch (err: any) {

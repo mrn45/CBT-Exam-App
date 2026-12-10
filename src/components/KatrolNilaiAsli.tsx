@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { collection, query, where, updateDoc, doc, onSnapshot } from 'firebase/firestore';
+import { collection, query, where, updateDoc, doc, onSnapshot, limit } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Scale, AlertCircle, Save, CheckCircle, Sparkles, ArrowRight, Info } from 'lucide-react';
 import { useApp } from '../lib/context';
@@ -41,30 +41,29 @@ export default function KatrolNilaiAsli() {
   }, [user]);
 
   useEffect(() => {
-    const unsubU = onSnapshot(query(collection(db, 'ujian')), (snap) => {
-      let exams = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
-      if (teacherAllowedMapel) {
-        exams = exams.filter((ex: any) => teacherAllowedMapel.includes(normalizeId(ex.id_mapel)));
-      }
-      setUjianList(exams);
-    });
+    let active = true;
+    Promise.all([api.call('get_ujian'), api.call('get_siswa'), api.call('get_kelas')])
+      .then(([ujianRes, siswaRes, kelasRes]) => {
+        if (!active) return;
+        let exams = ujianRes.data || [];
+        if (teacherAllowedMapel) {
+          exams = exams.filter((ex: any) => teacherAllowedMapel.includes(normalizeId(ex.id_mapel)));
+        }
+        setUjianList(exams);
+        setSiswaList(siswaRes.data || []);
 
-    const unsubS = onSnapshot(query(collection(db, 'siswa')), (snap) => {
-      setSiswaList(snap.docs.map((d) => ({ ...d.data(), id: d.id })));
-    });
-
-    const unsubK = onSnapshot(query(collection(db, 'kelas')), (snap) => {
-      let classes = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
-      if (teacherAllowedKelas) {
-        classes = classes.filter((k: any) => teacherAllowedKelas.includes(normalizeId(k.id)));
-      }
-      setKelasList(classes);
-    });
+        let classes = kelasRes.data || [];
+        if (teacherAllowedKelas) {
+          classes = classes.filter((k: any) => teacherAllowedKelas.includes(normalizeId(k.id)));
+        }
+        setKelasList(classes);
+      })
+      .catch((err) => {
+        console.warn('Gagal memuat data katrol nilai:', err);
+      });
 
     return () => {
-      unsubU();
-      unsubS();
-      unsubK();
+      active = false;
     };
   }, [teacherAllowedMapel, teacherAllowedKelas]);
 
@@ -73,7 +72,7 @@ export default function KatrolNilaiAsli() {
       setNilaiList([]);
       return;
     }
-    const nQ = query(collection(db, 'nilai'), where('id_ujian', '==', selectedUjian));
+    const nQ = query(collection(db, 'nilai'), where('id_ujian', '==', selectedUjian), limit(1500));
     const unsubN = onSnapshot(nQ, (snap) => {
       setNilaiList(snap.docs.map((d) => ({ ...d.data(), id: d.id })));
     });
@@ -186,6 +185,7 @@ export default function KatrolNilaiAsli() {
           })
         )
       );
+      api.invalidateCache('nilai');
 
       const kelasNama =
         kelasList.find((k) => normalizeId(k.id) === normalizeId(selectedKelas))?.nama || selectedKelas;

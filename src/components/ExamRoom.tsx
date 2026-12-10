@@ -230,14 +230,31 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
             console.warn('Failed to sync progress and auto-save answers:', err);
             setSavingState('error');
           });
-      }, 1000);
+      }, 2500);
       return () => clearTimeout(handler);
     }
   }, [answeredCount, answers, answersHydrated, totalQuestions, exam?.id, studentId, startedAt]);
 
-  // Poll for proctor force-submit periodically and auto-heal missing progress records
+  // Listen to single progress document for instant proctor force-submit + 60s fallback heal check
   useEffect(() => {
     if (!exam?.id || !studentId || !answersHydrated) return;
+    let unsub: (() => void) | null = null;
+    api
+      .subscribe('get_progres_doc', { id_ujian: exam.id, id_siswa: studentId }, progDoc => {
+        if (!progDoc || isSubmittingRef.current) return;
+        const st = String(progDoc.status || '').toLowerCase();
+        if (progDoc.force_submit || progDoc.dipaksa_selesai || st === 'dipaksa selesai') {
+          forceSubmitRef.current(
+            'Ujian Anda telah diselesaikan paksa oleh Pengawas. Seluruh jawaban tersimpan telah dikirim.',
+            { dipaksaSelesai: true }
+          );
+        }
+      })
+      .then(u => {
+        if (typeof u === 'function') unsub = u;
+      })
+      .catch(() => {});
+
     const poll = setInterval(() => {
       if (isSubmittingRef.current) return;
       const currentAnswers = answersRef.current;
@@ -263,8 +280,11 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
           }
         })
         .catch(() => {});
-    }, 10000);
-    return () => clearInterval(poll);
+    }, 60000);
+    return () => {
+      if (typeof unsub === 'function') unsub();
+      clearInterval(poll);
+    };
   }, [exam?.id, studentId, answersHydrated, totalQuestions, startedAt]);
 
   // Load cached answers merged with server ones

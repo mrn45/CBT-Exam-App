@@ -6,10 +6,14 @@ import { toast } from './ui/Toast';
 import { Settings, Save, DatabaseBackup } from 'lucide-react';
 import { BackupRestorePanel } from './BackupRestorePanel';
 
-export function SettingsView() {
+export function SettingsView({ defaultTab = 'umum' }: { defaultTab?: 'umum' | 'backup' }) {
   const { user, settings, refreshSettings } = useApp();
-  const [activeTab, setActiveTab] = useState<'umum' | 'backup'>('umum');
+  const [activeTab, setActiveTab] = useState<'umum' | 'backup'>(defaultTab);
   const [savingToken, setSavingToken] = useState(false);
+
+  useEffect(() => {
+    setActiveTab(defaultTab);
+  }, [defaultTab]);
   const [formData, setFormData] = useState({ 
     appName: '', 
     adminName: '', 

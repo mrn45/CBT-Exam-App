@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { collection, onSnapshot } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { api } from '../lib/api';
 import { useApp } from '../lib/context';
 import {
   PreviewKelas,
@@ -63,61 +62,31 @@ export function PreviewSoalView() {
   const [contentMode, setContentMode] = useState<'pdf' | 'teks'>('pdf');
 
   useEffect(() => {
-    let loaded = 0;
-    const total = 4;
-    const done = () => {
-      loaded += 1;
-      if (loaded >= total) setLoading(false);
+    let active = true;
+    setLoading(true);
+    Promise.all([
+      api.call('get_ujian'),
+      api.call('get_kelas'),
+      api.call('get_mapel'),
+      api.call('get_bank_soal'),
+    ])
+      .then(([ujianRes, kelasRes, mapelRes, soalRes]) => {
+        if (!active) return;
+        setUjianList(ujianRes.data || []);
+        setKelasList(kelasRes.data || []);
+        setMapelList(mapelRes.data || []);
+        setSoalDocs(soalRes.data || []);
+      })
+      .catch((err) => {
+        console.warn('Gagal memuat data preview soal:', err);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
     };
-
-    const unsubs = [
-      onSnapshot(
-        collection(db, 'ujian'),
-        snap => {
-          setUjianList(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-          done();
-        },
-        err => {
-          console.warn('Snapshot error (ujian):', err);
-          done();
-        }
-      ),
-      onSnapshot(
-        collection(db, 'kelas'),
-        snap => {
-          setKelasList(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-          done();
-        },
-        err => {
-          console.warn('Snapshot error (kelas):', err);
-          done();
-        }
-      ),
-      onSnapshot(
-        collection(db, 'mapel'),
-        snap => {
-          setMapelList(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-          done();
-        },
-        err => {
-          console.warn('Snapshot error (mapel):', err);
-          done();
-        }
-      ),
-      onSnapshot(
-        collection(db, 'soal'),
-        snap => {
-          setSoalDocs(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })));
-          done();
-        },
-        err => {
-          console.warn('Snapshot error (soal):', err);
-          done();
-        }
-      )
-    ];
-
-    return () => unsubs.forEach(u => u());
   }, []);
 
   const isTeacher = user?.role === 'Pengawas' || user?.role === 'Guru';

@@ -4,8 +4,16 @@ import {
   getCountFromServer,
   getDocs,
   writeBatch,
+  Firestore,
 } from 'firebase/firestore';
-import { db } from './firebase';
+import {
+  ACTIVE_FIREBASE_CONFIG,
+  LEGACY_FIREBASE_CONFIG,
+  OperationType,
+  db,
+  getLegacyDb,
+  handleFirestoreError,
+} from './firebase';
 import {
   ALLOWED_COLLECTION_SET,
   BACKUP_COLLECTIONS,
@@ -42,6 +50,13 @@ export interface RestoreExecutionResult {
   writtenDocuments: number;
   deletedDocuments: number;
   protectedAdminCount: number;
+}
+
+export interface LegacyMigrationResult extends RestoreExecutionResult {
+  sourceTotalDocuments: number;
+  countsByCollection: Record<BackupCollectionName, number>;
+  backupDownloaded: boolean;
+  filename: string;
 }
 
 export interface DatabaseCountSummary {
@@ -81,12 +96,17 @@ export function saveLastBackupMeta(meta: LastBackupMeta): void {
   }
 }
 
+function isPermissionDeniedError(error: any): boolean {
+  const msg = String(error?.message || '');
+  return error?.code === 'permission-denied' || /Missing or insufficient permissions/i.test(msg);
+}
+
 function formatFirestoreError(error: any): string {
   const msg = String(error?.message || 'Terjadi kesalahan pada database Firestore.');
   if (error?.code === 'resource-exhausted' || /quota/i.test(msg)) {
     return 'Kuota harian Firestore telah habis. Silakan coba kembali besok atau periksa kuota database.';
   }
-  if (error?.code === 'permission-denied') {
+  if (isPermissionDeniedError(error)) {
     return 'Akses ke database ditolak. Periksa aturan keamanan Firestore.';
   }
   return msg;
@@ -96,7 +116,7 @@ function formatFirestoreError(error: any): string {
  * Fetches document counts for all 12 collections using quota-efficient aggregation
  * (`getCountFromServer`), falling back to `getDocs` only if aggregation is unavailable.
  */
-export async function fetchDatabaseCounts(): Promise<DatabaseCountSummary> {
+export async function fetchDatabaseCounts(targetDb: Firestore = db): Promise<DatabaseCountSummary> {
   const counts = buildEmptyCounts();
   let totalDocuments = 0;
 
@@ -104,10 +124,13 @@ export async function fetchDatabaseCounts(): Promise<DatabaseCountSummary> {
     const results = await Promise.all(
       BACKUP_COLLECTIONS.map(async (col) => {
         try {
-          const agg = await getCountFromServer(collection(db, col.id));
+          const agg = await getCountFromServer(collection(targetDb, col.id));
           return { id: col.id, count: Number(agg.data().count) || 0 };
-        } catch {
-          const snap = await getDocs(collection(db, col.id));
+        } catch (aggErr: any) {
+          if (isPermissionDeniedError(aggErr)) {
+            handleFirestoreError(aggErr, OperationType.LIST, col.id);
+          }
+          const snap = await getDocs(collection(targetDb, col.id));
           return { id: col.id, count: snap.size };
         }
       })
@@ -129,16 +152,18 @@ export async function fetchDatabaseCounts(): Promise<DatabaseCountSummary> {
 }
 
 /**
- * Reads ALL 12 Firestore collections and assembles a complete, versioned JSON backup.
+ * Reads ALL 12 Firestore collections from the given Firestore instance and assembles a complete, versioned JSON backup.
  */
 export async function exportFullDatabaseBackup(params: {
   exportedBy?: string;
   appName?: string;
   schoolName?: string;
+  sourceDb?: Firestore;
   onProgress?: (progress: BackupProgressState) => void;
 }): Promise<BackupExportResult> {
   const collected: Partial<Record<BackupCollectionName, BackupDocumentRecord[]>> = {};
   const totalSteps = BACKUP_COLLECTIONS.length;
+  const sourceDb = params.sourceDb || db;
 
   try {
     for (let i = 0; i < BACKUP_COLLECTIONS.length; i++) {
@@ -151,7 +176,16 @@ export async function exportFullDatabaseBackup(params: {
         detail: `Membaca koleksi ${i + 1}/${totalSteps}: ${col.label}...`,
       });
 
-      const snap = await getDocs(collection(db, col.id));
+      let snap;
+      try {
+        snap = await getDocs(collection(sourceDb, col.id));
+      } catch (err: any) {
+        if (isPermissionDeniedError(err)) {
+          handleFirestoreError(err, OperationType.LIST, col.id);
+        }
+        throw err;
+      }
+
       collected[col.id] = snap.docs.map((d) => ({
         id: d.id,
         data: sanitizeDocumentData(d.data() as Record<string, any>),
@@ -177,12 +211,14 @@ export async function exportFullDatabaseBackup(params: {
       detail: `Backup selesai (${payload.summary.totalDocuments} dokumen).`,
     });
 
-    saveLastBackupMeta({
-      exportedAt: payload.exportedAt,
-      totalDocuments: payload.summary.totalDocuments,
-      filename,
-      exportedBy: payload.exportedBy,
-    });
+    if (sourceDb === db) {
+      saveLastBackupMeta({
+        exportedAt: payload.exportedAt,
+        totalDocuments: payload.summary.totalDocuments,
+        filename,
+        exportedBy: payload.exportedBy,
+      });
+    }
 
     return {
       payload,
@@ -218,6 +254,7 @@ export async function restoreDatabaseFromBackup(params: {
   payload: BackupPayload;
   selectedCollections: BackupCollectionName[];
   mode: RestoreMode;
+  targetDb?: Firestore;
   onProgress?: (progress: BackupProgressState) => void;
 }): Promise<RestoreExecutionResult> {
   const validSelected = params.selectedCollections.filter((c) => ALLOWED_COLLECTION_SET.has(c));
@@ -225,6 +262,7 @@ export async function restoreDatabaseFromBackup(params: {
     throw new Error('Pilih minimal satu koleksi data untuk dipulihkan.');
   }
 
+  const targetDb = params.targetDb || db;
   let writtenDocuments = 0;
   let deletedDocuments = 0;
   let protectedAdminCount = 0;
@@ -246,11 +284,18 @@ export async function restoreDatabaseFromBackup(params: {
           collectionLabel: label,
           detail: `Memeriksa data lama pada ${label} (${i + 1}/${totalSteps})...`,
         });
-        const existingSnap = await getDocs(collection(db, colName));
-        existingDocs = existingSnap.docs.map((d) => ({
-          id: d.id,
-          data: d.data() as Record<string, any>,
-        }));
+        try {
+          const existingSnap = await getDocs(collection(targetDb, colName));
+          existingDocs = existingSnap.docs.map((d) => ({
+            id: d.id,
+            data: d.data() as Record<string, any>,
+          }));
+        } catch (err: any) {
+          if (isPermissionDeniedError(err)) {
+            handleFirestoreError(err, OperationType.LIST, colName);
+          }
+          throw err;
+        }
       }
 
       const plan = computeRestorePlan({
@@ -273,11 +318,18 @@ export async function restoreDatabaseFromBackup(params: {
           detail: `Memulihkan ${label} (${cIdx + 1}/${writeChunks.length} batch, ${chunk.length} data)...`,
         });
 
-        const batch = writeBatch(db);
+        const batch = writeBatch(targetDb);
         for (const rec of chunk) {
-          batch.set(doc(db, colName, rec.id), sanitizeDocumentData(rec.data));
+          batch.set(doc(targetDb, colName, rec.id), sanitizeDocumentData(rec.data));
         }
-        await batch.commit();
+        try {
+          await batch.commit();
+        } catch (err: any) {
+          if (isPermissionDeniedError(err)) {
+            handleFirestoreError(err, OperationType.WRITE, colName);
+          }
+          throw err;
+        }
         writtenDocuments += chunk.length;
       }
 
@@ -294,11 +346,18 @@ export async function restoreDatabaseFromBackup(params: {
             detail: `Membersihkan data lama ${label} (${dIdx + 1}/${deleteChunks.length} batch)...`,
           });
 
-          const batch = writeBatch(db);
+          const batch = writeBatch(targetDb);
           for (const staleId of chunk) {
-            batch.delete(doc(db, colName, staleId));
+            batch.delete(doc(targetDb, colName, staleId));
           }
-          await batch.commit();
+          try {
+            await batch.commit();
+          } catch (err: any) {
+            if (isPermissionDeniedError(err)) {
+              handleFirestoreError(err, OperationType.DELETE, colName);
+            }
+            throw err;
+          }
           deletedDocuments += chunk.length;
         }
       }
@@ -321,4 +380,79 @@ export async function restoreDatabaseFromBackup(params: {
   } catch (error: any) {
     throw new Error(formatFirestoreError(error));
   }
+}
+
+/**
+ * Transfers all 12 collections from the legacy database (`ai-studio-1b6df4a6-59f0-4e31-ba5c-cbb301835a73`)
+ * directly into the newly provisioned database (`ACTIVE_FIREBASE_CONFIG.firestoreDatabaseId`),
+ * preserving every document ID and optionally downloading a JSON backup snapshot as a safety net.
+ */
+export async function migrateFromLegacyDatabase(params: {
+  exportedBy?: string;
+  appName?: string;
+  schoolName?: string;
+  mode?: RestoreMode;
+  downloadJsonCopy?: boolean;
+  onProgress?: (progress: BackupProgressState) => void;
+}): Promise<LegacyMigrationResult> {
+  if (
+    LEGACY_FIREBASE_CONFIG.projectId === ACTIVE_FIREBASE_CONFIG.projectId &&
+    LEGACY_FIREBASE_CONFIG.firestoreDatabaseId === ACTIVE_FIREBASE_CONFIG.firestoreDatabaseId
+  ) {
+    throw new Error('Database sumber dan database tujuan saat ini identik.');
+  }
+
+  const legacyDb = getLegacyDb();
+  const exportRes = await exportFullDatabaseBackup({
+    exportedBy: params.exportedBy || 'Migrasi Admin',
+    appName: params.appName,
+    schoolName: params.schoolName,
+    sourceDb: legacyDb,
+    onProgress: params.onProgress,
+  });
+
+  if (exportRes.payload.summary.totalDocuments === 0) {
+    throw new Error(
+      'Database lama tidak memiliki dokumen untuk dipindahkan (0 dokumen terbaca).'
+    );
+  }
+
+  let backupDownloaded = false;
+  if (params.downloadJsonCopy !== false) {
+    try {
+      triggerJsonFileDownload(exportRes.jsonString, exportRes.filename);
+      backupDownloaded = true;
+    } catch {
+      backupDownloaded = false;
+    }
+  }
+
+  const restoreRes = await restoreDatabaseFromBackup({
+    payload: exportRes.payload,
+    selectedCollections: BACKUP_COLLECTIONS.map((c) => c.id),
+    mode: params.mode || 'replace',
+    targetDb: db,
+    onProgress: params.onProgress,
+  });
+
+  return {
+    ...restoreRes,
+    sourceTotalDocuments: exportRes.payload.summary.totalDocuments,
+    countsByCollection: exportRes.payload.summary.counts,
+    backupDownloaded,
+    filename: exportRes.filename,
+  };
+}
+
+export function getDatabaseMigrationMetadata() {
+  return {
+    legacy: {
+      projectId: LEGACY_FIREBASE_CONFIG.projectId,
+      databaseId: LEGACY_FIREBASE_CONFIG.firestoreDatabaseId,
+    },
+    active: {
+      projectId: ACTIVE_FIREBASE_CONFIG.projectId,
+      databaseId: ACTIVE_FIREBASE_CONFIG.firestoreDatabaseId,
+    },
+  };
 }

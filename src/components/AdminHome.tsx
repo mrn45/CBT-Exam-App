@@ -6,7 +6,7 @@ import { toast } from './ui/Toast';
 import { 
   Layers, Key, Shield, Copy, RefreshCw, 
   GraduationCap, Users, BookOpen, FileText,
-  UserCheck, UserX, CheckCircle2, PenTool
+  UserCheck, UserX, CheckCircle2, PenTool, DatabaseBackup, ArrowRight
 } from 'lucide-react';
 import { formatTime } from '../lib/utils';
 import { safeCopyText } from '../lib/browserCompat';
@@ -14,7 +14,7 @@ import { isTokenFeatureEnabled } from '../lib/tokenSettings';
 import { motion } from 'motion/react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 
-export function AdminHome() {
+export function AdminHome({ onOpenBackup }: { onOpenBackup?: () => void }) {
   const { user, settings, refreshSettings } = useApp();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [tokenInfo, setTokenInfo] = useState({ token: '------', expiry: 0 });
@@ -102,8 +102,35 @@ export function AdminHome() {
 
   if (!stats) return <div className="p-8"><div className="w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div></div>;
 
+  const isFreshEmptyDb = stats.guru === 0 && stats.siswa === 0 && stats.ujian === 0;
+
   return (
     <div className="space-y-6">
+      {isFreshEmptyDb && onOpenBackup && (
+        <div className="bg-gradient-to-r from-violet-600 to-indigo-600 text-white rounded-3xl sm:rounded-[2rem] p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-md">
+          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+              <DatabaseBackup className="w-6 h-6 text-white" />
+            </div>
+            <div className="min-w-0">
+              <h4 className="text-base sm:text-lg font-bold tracking-tight">
+                Database Project Baru Masih Kosong
+              </h4>
+              <p className="text-xs sm:text-sm text-violet-100 mt-0.5 leading-relaxed">
+                Pindahkan seluruh data dari database lama secara otomatis (atau pulihkan file backup JSON) melalui menu Migrasi &amp; Restore.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenBackup}
+            className="w-full md:w-auto min-h-[44px] px-5 py-2.5 rounded-full bg-white text-violet-700 hover:bg-violet-50 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shrink-0 transition-colors cursor-pointer shadow-xs"
+          >
+            <span>Pindahkan Data Database Lama</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       
       {/* Banner & Token Row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">

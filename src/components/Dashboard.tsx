@@ -37,6 +37,7 @@ export function Dashboard() {
   const { user, settings, logout } = useApp();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [activeMenu, setActiveMenu] = useState('home');
+  const [settingsDefaultTab, setSettingsDefaultTab] = useState<'umum' | 'backup'>('umum');
 
   // Exam specific state
   const [activeExam, setActiveExam] = useState<Ujian | null>(null);
@@ -119,9 +120,20 @@ export function Dashboard() {
   const renderContent = () => {
     switch (activeMenu) {
       case 'home':
-        return user?.role === 'Admin' ? <AdminHome /> : user?.role === 'Siswa' ? <StudentHome onStartExam={setActiveExam} /> : <PengawasHome onNavigate={setActiveMenu} />;
+        return user?.role === 'Admin' ? (
+          <AdminHome
+            onOpenBackup={() => {
+              setSettingsDefaultTab('backup');
+              setActiveMenu('settings');
+            }}
+          />
+        ) : user?.role === 'Siswa' ? (
+          <StudentHome onStartExam={setActiveExam} />
+        ) : (
+          <PengawasHome onNavigate={setActiveMenu} />
+        );
       default:
-        if (activeMenu === 'settings') return <div className="p-0 md:p-4 w-full flex justify-center"><SettingsView /></div>;
+        if (activeMenu === 'settings') return <div className="p-0 md:p-4 w-full flex justify-center"><SettingsView defaultTab={settingsDefaultTab} /></div>;
         if (activeMenu === 'katrol_asli') return <div className="p-0 md:p-4 w-full flex justify-center"><KatrolNilaiAsli /></div>;
         if (activeMenu === 'pemahaman_siswa') return <div className="p-0 md:p-2 w-full flex justify-center"><PemahamanSiswa /></div>;
         if (activeMenu === 'kartu_ujian') return <div className="p-0 md:p-2 print:p-0 w-full flex justify-center"><KartuUjianView /></div>;
@@ -205,7 +217,11 @@ export function Dashboard() {
                 <button
                   type="button"
                   key={item.id}
-                  onClick={() => { setActiveMenu(item.id); setIsSidebarOpen(false); }}
+                  onClick={() => {
+                    if (item.id === 'settings') setSettingsDefaultTab('umum');
+                    setActiveMenu(item.id);
+                    setIsSidebarOpen(false);
+                  }}
                   className={cn(
                     "w-full min-h-[44px] flex items-center px-3.5 py-2.5 rounded-xl font-medium transition-all duration-200 outline-none text-sm text-left",
                     isActive 

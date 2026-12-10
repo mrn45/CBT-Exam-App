@@ -1,8 +1,288 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} { 
-      allow read, write: if true; 
+    // Global safety net: deny any unknown collections/paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 200;
+    }
+
+    function hasActiveDb() {
+      return database is string && database.size() > 0;
+    }
+
+    function isValidOptStr(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidOptNum(data, key) {
+      return !(key in data) || data[key] == null || data[key] is number;
+    }
+
+    function isValidOptBool(data, key) {
+      return !(key in data) || data[key] == null || data[key] is bool;
+    }
+
+    function isValidOptMap(data, key) {
+      return !(key in data) || data[key] == null || data[key] is map;
+    }
+
+    function isValidOptStrOrNum(data, key, maxLen) {
+      return !(key in data) || data[key] == null || data[key] is number || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidSettings(data) {
+      return data is map &&
+        isValidOptStr(data, 'appName', 160) &&
+        isValidOptStr(data, 'adminName', 160) &&
+        isValidOptStr(data, 'current_token', 32) &&
+        isValidOptNum(data, 'token_expiry') &&
+        isValidOptStr(data, 'namaSekolah', 250) &&
+        isValidOptBool(data, 'auto_katrol_kkm') &&
+        isValidOptStr(data, 'logo_instansi', 1000000) &&
+        isValidOptBool(data, 'fitur_katrol') &&
+        isValidOptBool(data, 'tampilkan_jawaban_benar') &&
+        isValidOptBool(data, 'fitur_token') &&
+        isValidOptNum(data, 'updatedAt') &&
+        isValidOptStr(data, 'header_kartu', 300) &&
+        isValidOptStr(data, 'kop_kartu', 300) &&
+        isValidOptStr(data, 'nama_sekolah', 300) &&
+        isValidOptStr(data, 'nama_ujian', 300) &&
+        isValidOptStr(data, 'jenis_ujian', 160) &&
+        isValidOptStr(data, 'tahun_pelajaran', 80) &&
+        isValidOptStr(data, 'ukuran_kertas', 20) &&
+        isValidOptStr(data, 'logo_kop', 1000000) &&
+        isValidOptStr(data, 'kota_tanggal', 160) &&
+        isValidOptStr(data, 'jabatan_ttd', 160) &&
+        isValidOptStr(data, 'nama_kepala_sekolah', 200) &&
+        isValidOptStr(data, 'nip_kepala_sekolah', 80) &&
+        isValidOptStr(data, 'ttd_kepala_sekolah', 1000000);
+    }
+
+    function isValidUser(data) {
+      return data is map &&
+        isValidOptStrOrNum(data, 'username', 120) &&
+        isValidOptStrOrNum(data, 'password', 200) &&
+        isValidOptStr(data, 'role', 40) &&
+        isValidOptStr(data, 'nama', 200) &&
+        isValidOptStrOrNum(data, 'id_kelas', 128) &&
+        isValidOptStrOrNum(data, 'id_mapel', 128);
+    }
+
+    function isValidKelas(data) {
+      return data is map &&
+        isValidOptStr(data, 'nama', 120) &&
+        isValidOptStrOrNum(data, 'tingkat', 40);
+    }
+
+    function isValidMapel(data) {
+      return data is map &&
+        isValidOptStr(data, 'nama', 160) &&
+        isValidOptStr(data, 'kategori', 100);
+    }
+
+    function isValidGuru(data) {
+      return data is map &&
+        isValidOptStr(data, 'nama', 200) &&
+        isValidOptStrOrNum(data, 'username', 120) &&
+        isValidOptStrOrNum(data, 'password', 200) &&
+        isValidOptStrOrNum(data, 'nip', 64) &&
+        (!('mengajar' in data) || data.mengajar == null || (data.mengajar is list && data.mengajar.size() <= 200));
+    }
+
+    function isValidSiswa(data) {
+      return data is map &&
+        isValidOptStr(data, 'nama', 200) &&
+        isValidOptStrOrNum(data, 'username', 120) &&
+        isValidOptStrOrNum(data, 'password', 200) &&
+        isValidOptStrOrNum(data, 'nis', 64) &&
+        isValidOptStrOrNum(data, 'id_kelas', 128);
+    }
+
+    function isValidCp(data) {
+      return data is map &&
+        isValidOptStrOrNum(data, 'id_mapel', 128) &&
+        isValidOptStrOrNum(data, 'id_kelas', 128) &&
+        isValidOptStr(data, 'capaian_pembelajaran', 2000) &&
+        isValidOptStr(data, 'deskripsi', 5000);
+    }
+
+    function isValidUjian(data) {
+      return data is map &&
+        isValidOptStr(data, 'judul', 250) &&
+        isValidOptStrOrNum(data, 'id_mapel', 128) &&
+        isValidOptStrOrNum(data, 'id_kelas', 2000) &&
+        isValidOptStr(data, 'status', 40) &&
+        isValidOptStr(data, 'file_pdf', 1000000) &&
+        isValidOptNum(data, 'durasi') &&
+        isValidOptNum(data, 'durasi_menit') &&
+        isValidOptNum(data, 'min_kumpul') &&
+        isValidOptNum(data, 'jml_soal') &&
+        isValidOptNum(data, 'jml_essay') &&
+        isValidOptNum(data, 'jml_opsi') &&
+        isValidOptNum(data, 'nilai_kkm') &&
+        isValidOptMap(data, 'kunci_jawaban') &&
+        isValidOptMap(data, 'kunci_jawaban_kelas') &&
+        isValidOptMap(data, 'bobot_jawaban') &&
+        isValidOptMap(data, 'bobot_jawaban_kelas') &&
+        isValidOptMap(data, 'jenis_soal') &&
+        isValidOptMap(data, 'jenis_soal_kelas') &&
+        isValidOptMap(data, 'materi_soal') &&
+        isValidOptMap(data, 'materi_soal_kelas') &&
+        isValidOptMap(data, 'link_soal_kelas');
+    }
+
+    function isValidSoal(data) {
+      return data is map &&
+        isValidOptStrOrNum(data, 'id_ujian', 128) &&
+        isValidOptNum(data, 'nomor') &&
+        isValidOptStr(data, 'pertanyaan', 50000) &&
+        isValidOptStr(data, 'jawaban_benar', 200) &&
+        isValidOptStr(data, 'jawaban', 200) &&
+        isValidOptStr(data, 'tipe', 40);
+    }
+
+    function isValidNilai(data) {
+      return data is map &&
+        isValidOptStrOrNum(data, 'id_ujian', 128) &&
+        isValidOptStrOrNum(data, 'id_siswa', 128) &&
+        isValidOptNum(data, 'nilai_pg') &&
+        isValidOptNum(data, 'nilai_asli') &&
+        isValidOptNum(data, 'nilai_katrol') &&
+        isValidOptNum(data, 'benar_pg') &&
+        isValidOptStr(data, 'status', 64) &&
+        isValidOptStr(data, 'status_koreksi', 64) &&
+        isValidOptStr(data, 'jawaban_essay', 500000) &&
+        isValidOptBool(data, 'dipaksa_selesai') &&
+        isValidOptBool(data, 'terindikasi_curang') &&
+        isValidOptNum(data, 'pelanggaran') &&
+        isValidOptStr(data, 'alasan_pelanggaran', 2000) &&
+        isValidOptNum(data, 'forcedAt') &&
+        isValidOptNum(data, 'createdAt');
+    }
+
+    function isValidProgres(data) {
+      return data is map &&
+        isValidOptStrOrNum(data, 'id_ujian', 128) &&
+        isValidOptStrOrNum(data, 'id_siswa', 128) &&
+        isValidOptStr(data, 'status', 64) &&
+        isValidOptNum(data, 'terjawab') &&
+        isValidOptNum(data, 'total_soal') &&
+        isValidOptMap(data, 'jawaban_sementara') &&
+        isValidOptBool(data, 'force_submit') &&
+        isValidOptBool(data, 'dipaksa_selesai') &&
+        isValidOptBool(data, 'terindikasi_curang') &&
+        isValidOptNum(data, 'pelanggaran') &&
+        isValidOptStr(data, 'alasan_pelanggaran', 2000) &&
+        isValidOptNum(data, 'started_at') &&
+        isValidOptNum(data, 'reopened_at') &&
+        isValidOptNum(data, 'last_violation_at') &&
+        isValidOptNum(data, 'updatedAt');
+    }
+
+    function isValidLog(data) {
+      return data is map &&
+        isValidOptStrOrNum(data, 'id_user', 128) &&
+        isValidOptStr(data, 'nama_user', 200) &&
+        isValidOptStr(data, 'role', 40) &&
+        isValidOptStr(data, 'aktivitas', 2000) &&
+        isValidOptNum(data, 'timestamp');
+    }
+
+    // Connection probe document
+    match /test/connection {
+      allow get: if hasActiveDb();
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if hasActiveDb();
+      allow create, update: if isValidId(settingId) && isValidSettings(incoming());
+      allow delete: if isValidId(settingId);
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if hasActiveDb();
+      allow create, update: if isValidId(userId) && isValidUser(incoming());
+      allow delete: if isValidId(userId);
+    }
+
+    match /kelas/{kelasId} {
+      allow get: if isValidId(kelasId);
+      allow list: if hasActiveDb();
+      allow create, update: if isValidId(kelasId) && isValidKelas(incoming());
+      allow delete: if isValidId(kelasId);
+    }
+
+    match /mapel/{mapelId} {
+      allow get: if isValidId(mapelId);
+      allow list: if hasActiveDb();
+      allow create, update: if isValidId(mapelId) && isValidMapel(incoming());
+      allow delete: if isValidId(mapelId);
+    }
+
+    match /guru/{guruId} {
+      allow get: if isValidId(guruId);
+      allow list: if hasActiveDb();
+      allow create, update: if isValidId(guruId) && isValidGuru(incoming());
+      allow delete: if isValidId(guruId);
+    }
+
+    match /siswa/{siswaId} {
+      allow get: if isValidId(siswaId);
+      allow list: if hasActiveDb();
+      allow create, update: if isValidId(siswaId) && isValidSiswa(incoming());
+      allow delete: if isValidId(siswaId);
+    }
+
+    match /capaian_pembelajaran/{cpId} {
+      allow get: if isValidId(cpId);
+      allow list: if hasActiveDb();
+      allow create, update: if isValidId(cpId) && isValidCp(incoming());
+      allow delete: if isValidId(cpId);
+    }
+
+    match /ujian/{ujianId} {
+      allow get: if isValidId(ujianId);
+      allow list: if hasActiveDb();
+      allow create, update: if isValidId(ujianId) && isValidUjian(incoming());
+      allow delete: if isValidId(ujianId);
+    }
+
+    match /soal/{soalId} {
+      allow get: if isValidId(soalId);
+      allow list: if hasActiveDb();
+      allow create, update: if isValidId(soalId) && isValidSoal(incoming());
+      allow delete: if isValidId(soalId);
+    }
+
+    match /nilai/{nilaiId} {
+      allow get: if isValidId(nilaiId);
+      allow list: if hasActiveDb();
+      allow create, update: if isValidId(nilaiId) && isValidNilai(incoming());
+      allow delete: if isValidId(nilaiId);
+    }
+
+    match /progres/{progresId} {
+      allow get: if isValidId(progresId);
+      allow list: if hasActiveDb();
+      allow create, update: if isValidId(progresId) && isValidProgres(incoming());
+      allow delete: if isValidId(progresId);
+    }
+
+    match /log_aktivitas/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if hasActiveDb();
+      allow create, update: if isValidId(logId) && isValidLog(incoming());
+      allow delete: if isValidId(logId);
     }
   }
 }

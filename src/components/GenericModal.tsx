@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Save, CheckSquare, Square } from 'lucide-react';
 import { db } from '../lib/firebase';
-import { doc, setDoc, updateDoc, collection, getDocs } from 'firebase/firestore';
+import { doc, setDoc, updateDoc } from 'firebase/firestore';
 import { toast } from './ui/Toast';
 import { useApp } from '../lib/context';
 import { api } from '../lib/api';
@@ -45,10 +45,11 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
     if (colName === 'ujian' || colName === 'guru' || colName === 'siswa' || colName === 'capaian_pembelajaran') {
       const fetchData = async () => {
         try {
-          const mapelSnap = await getDocs(collection(db, 'mapel'));
-          const kelasSnap = await getDocs(collection(db, 'kelas'));
-          
-          let fetchedMapel = mapelSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+          const [mapelRes, kelasRes] = await Promise.all([
+            api.call('get_mapel'),
+            api.call('get_kelas'),
+          ]);
+          let fetchedMapel = [...(mapelRes.data || [])];
           if (user?.role === 'Pengawas' && user?.mengajar && Array.isArray(user.mengajar)) {
             const allowedMapel = user.mengajar.map((m: any) => m.id_mapel);
             const isAllMapel = allowedMapel.includes('ALL');
@@ -57,7 +58,7 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
             }
           }
           
-          let fetchedKelas = kelasSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+          let fetchedKelas = [...(kelasRes.data || [])];
           if (user?.role === 'Pengawas' && user?.mengajar && Array.isArray(user.mengajar)) {
             const allowedKelas = user.mengajar.map((m: any) => m.id_kelas);
             const isAllKelas = allowedKelas.includes('ALL');
@@ -198,6 +199,7 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
         }
         toast('Data berhasil ditambahkan', 'success');
       }
+      api.invalidateCache(colName);
       onClose();
     } catch (err: any) {
       toast('Terjadi kesalahan: ' + err.message, 'error');
