@@ -29,12 +29,8 @@ export interface NilaiExportRow {
 }
 
 export const NILAI_AKHIR_EXPORT_HEADERS = [
-  'id_siswa',
   'nama_siswa',
-  'id_kelas',
   'nama_kelas',
-  'id_ujian',
-  'judul_ujian',
   'nama_mapel',
   'nilai_asli',
   'nilai_harian',
@@ -81,7 +77,7 @@ export function buildNilaiExportRows(params: {
   return rows.map((row) => {
     const student = findStudentByAnyId(siswaList, row.id_siswa);
     const studentName = student?.nama || normalizeId(row.id_siswa);
-    const { id_kelas, nama_kelas } = resolveStudentClassIdentity({
+    const { nama_kelas } = resolveStudentClassIdentity({
       student,
       rowKelasId: row.id_kelas,
       kelasList,
@@ -89,19 +85,14 @@ export function buildNilaiExportRows(params: {
 
     const rowUjianId = normalizeId(row.id_ujian);
     const exam = ujianList.find((u) => normalizeId(u.id) === rowUjianId);
-    const examTitle = exam?.judul || rowUjianId;
 
     const mapelId = normalizeId(exam?.id_mapel);
     const mapel = mapelId ? mapelList.find((m) => normalizeId(m.id) === mapelId) : undefined;
     const mapelName = mapel?.nama || mapelId;
 
     return [
-      normalizeId(row.id_siswa),
       studentName,
-      id_kelas,
       nama_kelas,
-      rowUjianId,
-      examTitle,
       mapelName,
       row.nilai_asli !== undefined && row.nilai_asli !== null ? String(row.nilai_asli) : '',
       row.nilai_harian !== undefined && row.nilai_harian !== null ? String(row.nilai_harian) : '',

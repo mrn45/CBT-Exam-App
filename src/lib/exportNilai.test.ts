@@ -7,14 +7,10 @@ import {
   resolveStudentClassIdentity,
 } from './exportNilai';
 
-test('NILAI_AKHIR_EXPORT_HEADERS includes id_kelas and nama_kelas right after nama_siswa', () => {
+test('NILAI_AKHIR_EXPORT_HEADERS omits id_siswa, id_kelas, id_ujian, and judul_ujian while keeping nama_siswa and nama_kelas', () => {
   assert.deepEqual([...NILAI_AKHIR_EXPORT_HEADERS], [
-    'id_siswa',
     'nama_siswa',
-    'id_kelas',
     'nama_kelas',
-    'id_ujian',
-    'judul_ujian',
     'nama_mapel',
     'nilai_asli',
     'nilai_harian',
@@ -59,7 +55,7 @@ test('resolveStudentClassIdentity resolves class ID and readable class name from
   );
 });
 
-test('buildNilaiExportRows and buildNilaiExportCsv include class identity even when id_siswa matches username or nis', () => {
+test('buildNilaiExportRows and buildNilaiExportCsv resolve student, class, and mapel names without ID/exam-title columns', () => {
   const csv = buildNilaiExportCsv({
     rows: [
       {
@@ -85,11 +81,11 @@ test('buildNilaiExportRows and buildNilaiExportCsv include class identity even w
   assert.equal(lines.length, 2);
   assert.equal(
     lines[0],
-    'id_siswa,nama_siswa,id_kelas,nama_kelas,id_ujian,judul_ujian,nama_mapel,nilai_asli,nilai_harian,nilai_tugas,nilai_katrol,status,status_koreksi'
+    'nama_siswa,nama_kelas,nama_mapel,nilai_asli,nilai_harian,nilai_tugas,nilai_katrol,status,status_koreksi'
   );
   assert.equal(
     lines[1],
-    '"ahmad01","Ahmad Fauzan","K_7A","Kelas 7A","U1","PTS Matematika","Matematika","85","80","90","84","Selesai","Sudah Dikoreksi"'
+    '"Ahmad Fauzan","Kelas 7A","Matematika","85","80","90","84","Selesai","Sudah Dikoreksi"'
   );
 
   const built = buildNilaiExportRows({
@@ -99,6 +95,7 @@ test('buildNilaiExportRows and buildNilaiExportCsv include class identity even w
     ujianList: [{ id: 'U1', judul: 'PTS Matematika', id_mapel: 'M1' }],
     mapelList: [{ id: 'M1', nama: 'Matematika' }],
   });
-  assert.equal(built[0][2], '8B');
-  assert.equal(built[0][3], '8B');
+  assert.equal(built[0][0], 'S99');
+  assert.equal(built[0][1], '8B');
+  assert.equal(built[0][2], 'Matematika');
 });
