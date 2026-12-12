@@ -28,7 +28,8 @@ import {
   ChevronUp,
   Award,
   Layers,
-  ListChecks
+  ListChecks,
+  GraduationCap
 } from 'lucide-react';
 import {
   computeComprehensionReport,
@@ -43,8 +44,9 @@ import {
 import { MateriSoalModal } from './MateriSoalModal';
 import { examMatchesAnyClass } from '../lib/examClasses';
 
-type ActiveTab = 'ringkasan' | 'materi' | 'soal';
+type ActiveTab = 'ringkasan' | 'materi' | 'siswa' | 'soal';
 type QuestionSort = 'nomor' | 'terendah' | 'tertinggi';
+type StudentSort = 'nama' | 'tertinggi' | 'terendah';
 
 function getLevelStyles(level: ComprehensionLevel) {
   switch (level) {
@@ -101,6 +103,8 @@ export function PemahamanSiswa() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('ringkasan');
   const [questionSort, setQuestionSort] = useState<QuestionSort>('nomor');
   const [questionSearch, setQuestionSearch] = useState('');
+  const [studentSort, setStudentSort] = useState<StudentSort>('nama');
+  const [studentSearch, setStudentSearch] = useState('');
   const [expandedMateri, setExpandedMateri] = useState<Record<string, boolean>>({});
   const [isMateriModalOpen, setIsMateriModalOpen] = useState(false);
 
@@ -213,6 +217,28 @@ export function PemahamanSiswa() {
     return sorted;
   }, [report.questionStats, questionSearch, questionSort]);
 
+  const displayedStudents = useMemo(() => {
+    const qLower = studentSearch.trim().toLowerCase();
+    const filtered = report.studentStats.filter(s => {
+      if (!qLower) return true;
+      return (
+        s.namaSiswa.toLowerCase().includes(qLower) ||
+        s.nis.toLowerCase().includes(qLower) ||
+        s.namaKelas.toLowerCase().includes(qLower)
+      );
+    });
+
+    const sorted = [...filtered];
+    if (studentSort === 'tertinggi') {
+      sorted.sort((a, b) => b.persentase - a.persentase || a.namaSiswa.localeCompare(b.namaSiswa, 'id'));
+    } else if (studentSort === 'terendah') {
+      sorted.sort((a, b) => a.persentase - b.persentase || a.namaSiswa.localeCompare(b.namaSiswa, 'id'));
+    } else {
+      sorted.sort((a, b) => a.namaKelas.localeCompare(b.namaKelas, 'id') || a.namaSiswa.localeCompare(b.namaSiswa, 'id'));
+    }
+    return sorted;
+  }, [report.studentStats, studentSearch, studentSort]);
+
   const hasActiveFilters = Boolean(filterMapel || filterUjian || filterKelas || filterMateri);
 
   const handleResetFilters = () => {
@@ -221,6 +247,7 @@ export function PemahamanSiswa() {
     setFilterKelas('');
     setFilterMateri('');
     setQuestionSearch('');
+    setStudentSearch('');
   };
 
   const handleExportExcel = () => {
@@ -265,7 +292,30 @@ export function PemahamanSiswa() {
     const wsMateri = XLSX.utils.json_to_sheet(materiRows);
     XLSX.utils.book_append_sheet(wb, wsMateri, 'Per Materi');
 
-    // Sheet 3: Per Butir Soal
+    // Sheet 3: Per Siswa & Materi
+    if (report.studentStats.length > 0) {
+      const studentRows = report.studentStats.map(s => {
+        const row: Record<string, string | number> = {
+          'Nama Siswa': s.namaSiswa,
+          NIS: s.nis || '-',
+          Kelas: s.namaKelas,
+          'Jumlah Ujian': s.jumlahUjian,
+          'Total Benar': s.totalBenar,
+          'Total Soal Dijawab': s.totalKesempatan,
+          'Rata-rata Pemahaman (%)': s.persentase,
+          Kategori: s.category.label
+        };
+        materiNames.forEach(mName => {
+          const cell = s.perMateri[mName];
+          row[`Materi: ${mName} (%)`] = cell ? cell.persentase : '-';
+        });
+        return row;
+      });
+      const wsSiswa = XLSX.utils.json_to_sheet(studentRows);
+      XLSX.utils.book_append_sheet(wb, wsSiswa, 'Per Siswa & Materi');
+    }
+
+    // Sheet 4: Per Butir Soal
     if (report.questionStats.length > 0) {
       const soalRows = report.questionStats.map(q => ({
         Ujian: q.judulUjian,
@@ -554,6 +604,7 @@ export function PemahamanSiswa() {
                 {[
                   { id: 'ringkasan' as const, label: 'Per Kelas & Matriks Materi', icon: Users },
                   { id: 'materi' as const, label: `Per Materi (${report.materiStats.length})`, icon: BookOpen },
+                  { id: 'siswa' as const, label: `Per Siswa (${report.studentStats.length})`, icon: GraduationCap },
                   { id: 'soal' as const, label: `Per Butir Soal (${report.questionStats.length})`, icon: ListChecks }
                 ].map(tab => {
                   const Icon = tab.icon;
@@ -949,7 +1000,234 @@ export function PemahamanSiswa() {
               </div>
             )}
 
-            {/* TAB 3: ANALISIS PER BUTIR SOAL */}
+            {/* TAB 3: ANALISIS PER SISWA TERHADAP MATERI */}
+            {activeTab === 'siswa' && (
+              <div className="p-5 sm:p-6 space-y-5">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-bold text-slate-900 text-base">
+                      Persentase Pemahaman Setiap Siswa Terhadap Materi
+                    </h4>
+                    <p className="text-xs text-slate-500">
+                      Menampilkan capaian pemahaman individu siswa pada setiap materi ujian. Klik sel materi untuk meninjau butir soal terkait.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                    <div className="relative flex-1 sm:w-64">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={studentSearch}
+                        onChange={e => setStudentSearch(e.target.value)}
+                        placeholder="Cari nama siswa, NIS, kelas..."
+                        aria-label="Cari siswa"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-sm text-slate-800 outline-none focus:border-violet-500 focus:bg-white"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Filter className="w-4 h-4 text-slate-400 shrink-0" />
+                      <label htmlFor="sort-siswa" className="text-xs font-semibold text-slate-500 shrink-0">
+                        Urutkan:
+                      </label>
+                      <select
+                        id="sort-siswa"
+                        value={studentSort}
+                        onChange={e => setStudentSort(e.target.value as StudentSort)}
+                        className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-violet-500"
+                      >
+                        <option value="nama">Kelas & Nama (A → Z)</option>
+                        <option value="tertinggi">Pemahaman Tertinggi</option>
+                        <option value="terendah">Pemahaman Terendah (Perlu Perhatian)</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {displayedStudents.length === 0 ? (
+                  <div className="text-center py-12 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
+                    <GraduationCap className="w-10 h-10 text-slate-300 mx-auto" />
+                    <p className="text-sm font-bold text-slate-700">
+                      Tidak ada siswa yang sesuai pencarian
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Ubah kata kunci pencarian atau reset filter untuk melihat seluruh siswa.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {/* Mobile Card View */}
+                    <div className="md:hidden space-y-3">
+                      {displayedStudents.map(s => {
+                        const sStyle = getLevelStyles(s.category.level);
+                        return (
+                          <div
+                            key={s.idSiswa}
+                            className="border border-slate-200 rounded-2xl p-4 bg-white space-y-3"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-900 text-sm truncate">
+                                  {s.namaSiswa}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-500">
+                                  <span className="font-semibold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
+                                    {s.namaKelas}
+                                  </span>
+                                  {s.nis && <span className="font-mono">NIS {s.nis}</span>}
+                                  <span>· {s.jumlahUjian} ujian</span>
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <div className="font-mono font-bold text-base text-slate-900">
+                                  {s.persentase}%
+                                </div>
+                                <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded ${sStyle.badge}`}>
+                                  {s.category.shortLabel}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${sStyle.bar}`}
+                                  style={{ width: `${s.persentase}%` }}
+                                />
+                              </div>
+                              <div className="text-[11px] text-slate-500 font-mono">
+                                {s.totalBenar} / {s.totalKesempatan} jawaban benar
+                              </div>
+                            </div>
+
+                            <div className="pt-2 border-t border-slate-100">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                                Pemahaman Per Materi
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                {report.materiStats.map(m => {
+                                  const cell = s.perMateri[m.materi];
+                                  if (!cell) return null;
+                                  const cellStyle = getLevelStyles(cell.category.level);
+                                  return (
+                                    <div
+                                      key={m.materi}
+                                      className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${cellStyle.cell}`}
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="text-xs font-semibold truncate" title={m.materi}>
+                                          {m.materi}
+                                        </div>
+                                        <div className="text-[10px] opacity-80 font-mono">
+                                          {cell.totalBenar}/{cell.totalKesempatan} benar
+                                        </div>
+                                      </div>
+                                      <span className="font-mono font-bold text-sm shrink-0">
+                                        {cell.persentase}%
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Desktop Matrix Table: Siswa x Materi */}
+                    <div className="hidden md:block border border-slate-200 rounded-2xl overflow-x-auto custom-scrollbar">
+                      <table className="w-full text-left text-sm whitespace-nowrap">
+                        <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
+                          <tr>
+                            <th className="px-5 py-3.5 font-bold sticky left-0 bg-slate-50 z-10 border-r border-slate-200 min-w-[210px]">
+                              Siswa
+                            </th>
+                            <th className="px-4 py-3.5 font-bold text-center">Kelas</th>
+                            {report.materiStats.map(m => (
+                              <th key={m.materi} className="px-4 py-3.5 font-bold text-center max-w-[180px]">
+                                <div className="truncate" title={m.materi}>{m.materi}</div>
+                                <div className="text-[10px] font-medium text-slate-400 normal-case">
+                                  {m.jumlahSoal} soal
+                                </div>
+                              </th>
+                            ))}
+                            <th className="px-5 py-3.5 font-bold text-center bg-violet-50/60 text-violet-700 border-l border-slate-200">
+                              Rata-rata Siswa
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {displayedStudents.map(s => {
+                            const sStyle = getLevelStyles(s.category.level);
+                            return (
+                              <tr key={s.idSiswa} className="hover:bg-slate-50/70 transition-colors">
+                                <td className="px-5 py-3.5 sticky left-0 bg-white border-r border-slate-100">
+                                  <div className="font-bold text-slate-800">{s.namaSiswa}</div>
+                                  <div className="text-[11px] text-slate-400 font-mono">
+                                    {s.nis ? `NIS ${s.nis} · ` : ''}{s.jumlahUjian} ujian
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3.5 text-center">
+                                  <span className="inline-block text-xs font-semibold bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">
+                                    {s.namaKelas}
+                                  </span>
+                                </td>
+                                {report.materiStats.map(m => {
+                                  const cell = s.perMateri[m.materi];
+                                  if (!cell) {
+                                    return (
+                                      <td key={m.materi} className="px-4 py-3.5 text-center text-slate-300 text-xs">
+                                        —
+                                      </td>
+                                    );
+                                  }
+                                  const cellStyle = getLevelStyles(cell.category.level);
+                                  return (
+                                    <td key={m.materi} className="px-3 py-2.5 text-center">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setFilterKelas(s.idKelas === 'UNKNOWN' ? '' : s.idKelas);
+                                          setFilterMateri(m.materi);
+                                          setActiveTab('soal');
+                                        }}
+                                        title={`${s.namaSiswa} — ${m.materi}: ${cell.persentase}% (${cell.totalBenar}/${cell.totalKesempatan} benar)`}
+                                        className={`w-full min-w-[84px] px-2.5 py-1.5 rounded-xl border transition-transform hover:scale-[1.03] cursor-pointer ${cellStyle.cell}`}
+                                      >
+                                        <div className="font-bold font-mono text-sm leading-tight">
+                                          {cell.persentase}%
+                                        </div>
+                                        <div className="text-[10px] opacity-80 font-mono">
+                                          {cell.totalBenar}/{cell.totalKesempatan}
+                                        </div>
+                                      </button>
+                                    </td>
+                                  );
+                                })}
+                                <td className="px-5 py-3.5 text-center bg-violet-50/30 border-l border-slate-100">
+                                  <div className="flex flex-col items-center gap-1">
+                                    <span className="font-bold font-mono text-slate-900">
+                                      {s.persentase}%
+                                    </span>
+                                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${sStyle.badge}`}>
+                                      {s.totalBenar}/{s.totalKesempatan} · {s.category.shortLabel}
+                                    </span>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* TAB 4: ANALISIS PER BUTIR SOAL */}
             {activeTab === 'soal' && (
               <div className="p-5 sm:p-6 space-y-4">
                 {report.questionStats.length === 0 ? (

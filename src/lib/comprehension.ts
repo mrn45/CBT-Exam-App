@@ -139,6 +139,28 @@ export interface ClassStat {
   }>;
 }
 
+export interface StudentMateriBreakdown {
+  materi: string;
+  totalBenar: number;
+  totalKesempatan: number;
+  persentase: number;
+  category: ComprehensionCategory;
+}
+
+export interface StudentStat {
+  idSiswa: string;
+  namaSiswa: string;
+  nis: string;
+  idKelas: string;
+  namaKelas: string;
+  jumlahUjian: number;
+  totalBenar: number;
+  totalKesempatan: number;
+  persentase: number;
+  category: ComprehensionCategory;
+  perMateri: Record<string, StudentMateriBreakdown>;
+}
+
 export interface ComprehensionSummary {
   rataRataPemahaman: number;
   category: ComprehensionCategory;
@@ -158,6 +180,7 @@ export interface ComprehensionReport {
   summary: ComprehensionSummary;
   kelasStats: ClassStat[];
   materiStats: MateriStat[];
+  studentStats: StudentStat[];
   questionStats: QuestionStat[];
   availableMateri: string[];
 }
@@ -375,6 +398,9 @@ export function computeComprehensionReport(params: {
   interface EnrichedSubmission {
     nilai: NilaiRecord;
     ujian: UjianRecord;
+    studentKey: string;
+    namaSiswa: string;
+    nis: string;
     idKelas: string;
     namaKelas: string;
     idMapel: string;
@@ -439,6 +465,9 @@ export function computeComprehensionReport(params: {
     }
 
     const namaKelas = idKelas === 'UNKNOWN' ? 'Tanpa Kelas' : (kelasNameMap.get(idKelas) || idKelas);
+    const studentKey = siswa?.id || n.id_siswa;
+    const namaSiswa = siswa?.nama || siswa?.username || n.id_siswa;
+    const nis = siswa?.nis || '';
     const idMapel = ujian.id_mapel || '';
     const namaMapel = mapelNameMap.get(idMapel) || idMapel || 'Umum';
     const kunciMap = getExamAnswerKey(ujian, idKelas);
@@ -461,6 +490,9 @@ export function computeComprehensionReport(params: {
     submissions.push({
       nilai: n,
       ujian,
+      studentKey,
+      namaSiswa,
+      nis,
       idKelas,
       namaKelas,
       idMapel,
@@ -520,9 +552,25 @@ export function computeComprehensionReport(params: {
     }>;
   }
 
+  interface StudentAgg {
+    idSiswa: string;
+    namaSiswa: string;
+    nis: string;
+    idKelas: string;
+    namaKelas: string;
+    ujianIds: Set<string>;
+    totalBenar: number;
+    totalKesempatan: number;
+    perMateri: Map<string, {
+      totalBenar: number;
+      totalKesempatan: number;
+    }>;
+  }
+
   const questionAggMap = new Map<string, QuestionAgg>();
   const materiAggMap = new Map<string, MateriAgg>();
   const classAggMap = new Map<string, ClassAgg>();
+  const studentAggMap = new Map<string, StudentAgg>();
   const uniqueStudents = new Set<string>();
   let grandTotalBenar = 0;
   let grandTotalKesempatan = 0;
@@ -562,8 +610,47 @@ export function computeComprehensionReport(params: {
     return agg;
   };
 
+  const ensureStudentAgg = (
+    idSiswa: string,
+    namaSiswa: string,
+    nis: string,
+    idKelas: string,
+    namaKelas: string
+  ): StudentAgg => {
+    let agg = studentAggMap.get(idSiswa);
+    if (!agg) {
+      agg = {
+        idSiswa,
+        namaSiswa,
+        nis,
+        idKelas,
+        namaKelas,
+        ujianIds: new Set(),
+        totalBenar: 0,
+        totalKesempatan: 0,
+        perMateri: new Map()
+      };
+      studentAggMap.set(idSiswa, agg);
+    }
+    return agg;
+  };
+
   for (const sub of submissions) {
-    const { nilai, ujian, idKelas, namaKelas, idMapel, namaMapel, answers, kunciMap, jmlSoal, hasPerQuestionKeys } = sub;
+    const {
+      nilai,
+      ujian,
+      studentKey,
+      namaSiswa,
+      nis,
+      idKelas,
+      namaKelas,
+      idMapel,
+      namaMapel,
+      answers,
+      kunciMap,
+      jmlSoal,
+      hasPerQuestionKeys
+    } = sub;
     if (jmlSoal <= 0) continue;
 
     if (hasPerQuestionKeys) {
@@ -635,7 +722,7 @@ export function computeComprehensionReport(params: {
         // Materi aggregation
         const mAgg = ensureMateriAgg(materi, idMapel, namaMapel);
         mAgg.questionKeys.add(`${ujian.id}__${no}`);
-        mAgg.studentIds.add(nilai.id_siswa);
+        mAgg.studentIds.add(studentKey);
         mAgg.totalKesempatan += 1;
         if (isCorrect) mAgg.totalBenar += 1;
 
@@ -644,13 +731,13 @@ export function computeComprehensionReport(params: {
           mKelas = { idKelas, namaKelas, totalBenar: 0, totalKesempatan: 0, studentIds: new Set() };
           mAgg.perKelas.set(idKelas, mKelas);
         }
-        mKelas.studentIds.add(nilai.id_siswa);
+        mKelas.studentIds.add(studentKey);
         mKelas.totalKesempatan += 1;
         if (isCorrect) mKelas.totalBenar += 1;
 
         // Class aggregation
         const cAgg = ensureClassAgg(idKelas, namaKelas);
-        cAgg.studentIds.add(nilai.id_siswa);
+        cAgg.studentIds.add(studentKey);
         cAgg.ujianIds.add(ujian.id);
         cAgg.totalKesempatan += 1;
         if (isCorrect) cAgg.totalBenar += 1;
@@ -660,16 +747,30 @@ export function computeComprehensionReport(params: {
           cMateri = { totalBenar: 0, totalKesempatan: 0, studentIds: new Set() };
           cAgg.perMateri.set(materi, cMateri);
         }
-        cMateri.studentIds.add(nilai.id_siswa);
+        cMateri.studentIds.add(studentKey);
         cMateri.totalKesempatan += 1;
         if (isCorrect) cMateri.totalBenar += 1;
+
+        // Student aggregation
+        const sAgg = ensureStudentAgg(studentKey, namaSiswa, nis, idKelas, namaKelas);
+        sAgg.ujianIds.add(ujian.id);
+        sAgg.totalKesempatan += 1;
+        if (isCorrect) sAgg.totalBenar += 1;
+
+        let sMateri = sAgg.perMateri.get(materi);
+        if (!sMateri) {
+          sMateri = { totalBenar: 0, totalKesempatan: 0 };
+          sAgg.perMateri.set(materi, sMateri);
+        }
+        sMateri.totalKesempatan += 1;
+        if (isCorrect) sMateri.totalBenar += 1;
 
         grandTotalKesempatan += 1;
         if (isCorrect) grandTotalBenar += 1;
       }
 
       if (matchedAnyQuestionForSubmission) {
-        uniqueStudents.add(nilai.id_siswa);
+        uniqueStudents.add(studentKey);
       }
     } else {
       // Fallback when exam has no per-question answer keys yet, but has aggregate `benar_pg`
@@ -684,13 +785,13 @@ export function computeComprehensionReport(params: {
         : Math.round(((Number(nilai.nilai_pg ?? nilai.nilai_asli) || 0) / 100) * jmlSoal);
       const benarPg = Math.max(0, Math.min(jmlSoal, Number.isFinite(benarPgRaw) ? benarPgRaw : 0));
 
-      uniqueStudents.add(nilai.id_siswa);
+      uniqueStudents.add(studentKey);
 
       const mAgg = ensureMateriAgg(fallbackMateri, idMapel, namaMapel);
       for (let no = 1; no <= jmlSoal; no++) {
         mAgg.questionKeys.add(`${ujian.id}__${no}`);
       }
-      mAgg.studentIds.add(nilai.id_siswa);
+      mAgg.studentIds.add(studentKey);
       mAgg.totalKesempatan += jmlSoal;
       mAgg.totalBenar += benarPg;
 
@@ -699,12 +800,12 @@ export function computeComprehensionReport(params: {
         mKelas = { idKelas, namaKelas, totalBenar: 0, totalKesempatan: 0, studentIds: new Set() };
         mAgg.perKelas.set(idKelas, mKelas);
       }
-      mKelas.studentIds.add(nilai.id_siswa);
+      mKelas.studentIds.add(studentKey);
       mKelas.totalKesempatan += jmlSoal;
       mKelas.totalBenar += benarPg;
 
       const cAgg = ensureClassAgg(idKelas, namaKelas);
-      cAgg.studentIds.add(nilai.id_siswa);
+      cAgg.studentIds.add(studentKey);
       cAgg.ujianIds.add(ujian.id);
       cAgg.totalKesempatan += jmlSoal;
       cAgg.totalBenar += benarPg;
@@ -714,9 +815,22 @@ export function computeComprehensionReport(params: {
         cMateri = { totalBenar: 0, totalKesempatan: 0, studentIds: new Set() };
         cAgg.perMateri.set(fallbackMateri, cMateri);
       }
-      cMateri.studentIds.add(nilai.id_siswa);
+      cMateri.studentIds.add(studentKey);
       cMateri.totalKesempatan += jmlSoal;
       cMateri.totalBenar += benarPg;
+
+      const sAgg = ensureStudentAgg(studentKey, namaSiswa, nis, idKelas, namaKelas);
+      sAgg.ujianIds.add(ujian.id);
+      sAgg.totalKesempatan += jmlSoal;
+      sAgg.totalBenar += benarPg;
+
+      let sMateri = sAgg.perMateri.get(fallbackMateri);
+      if (!sMateri) {
+        sMateri = { totalBenar: 0, totalKesempatan: 0 };
+        sAgg.perMateri.set(fallbackMateri, sMateri);
+      }
+      sMateri.totalKesempatan += jmlSoal;
+      sMateri.totalBenar += benarPg;
 
       grandTotalKesempatan += jmlSoal;
       grandTotalBenar += benarPg;
@@ -835,6 +949,42 @@ export function computeComprehensionReport(params: {
     })
     .sort((a, b) => b.persentase - a.persentase);
 
+  // Build final StudentStats
+  const studentStats: StudentStat[] = Array.from(studentAggMap.values())
+    .map(s => {
+      const persentase = s.totalKesempatan > 0 ? roundPercent((s.totalBenar / s.totalKesempatan) * 100) : 0;
+      const perMateriObj: Record<string, StudentMateriBreakdown> = {};
+      s.perMateri.forEach((val, materiName) => {
+        const p = val.totalKesempatan > 0 ? roundPercent((val.totalBenar / val.totalKesempatan) * 100) : 0;
+        perMateriObj[materiName] = {
+          materi: materiName,
+          totalBenar: val.totalBenar,
+          totalKesempatan: val.totalKesempatan,
+          persentase: p,
+          category: getComprehensionCategory(p)
+        };
+      });
+
+      return {
+        idSiswa: s.idSiswa,
+        namaSiswa: s.namaSiswa,
+        nis: s.nis,
+        idKelas: s.idKelas,
+        namaKelas: s.namaKelas,
+        jumlahUjian: s.ujianIds.size,
+        totalBenar: s.totalBenar,
+        totalKesempatan: s.totalKesempatan,
+        persentase,
+        category: getComprehensionCategory(persentase),
+        perMateri: perMateriObj
+      };
+    })
+    .sort((a, b) => {
+      const classCmp = a.namaKelas.localeCompare(b.namaKelas, 'id');
+      if (classCmp !== 0) return classCmp;
+      return a.namaSiswa.localeCompare(b.namaSiswa, 'id');
+    });
+
   const rataRataPemahaman = grandTotalKesempatan > 0
     ? roundPercent((grandTotalBenar / grandTotalKesempatan) * 100)
     : 0;
@@ -871,6 +1021,7 @@ export function computeComprehensionReport(params: {
     },
     kelasStats,
     materiStats,
+    studentStats,
     questionStats,
     availableMateri: Array.from(availableMateriSet).sort((a, b) => a.localeCompare(b, 'id'))
   };

@@ -120,6 +120,33 @@ test('computeComprehensionReport calculates exact per-question, per-class, and p
   const q3 = report.questionStats.find(q => q.nomor === 3)!;
   assert.equal(q3.jumlahBenar, 1); // Only S1 answered C
   assert.equal(q3.persentase, 25);
+
+  // Per siswa & materi
+  assert.equal(report.studentStats.length, 4);
+  const s1 = report.studentStats.find(s => s.idSiswa === 'S1')!;
+  const s2 = report.studentStats.find(s => s.idSiswa === 'S2')!;
+  const s3 = report.studentStats.find(s => s.idSiswa === 'S3')!;
+  const s4 = report.studentStats.find(s => s.idSiswa === 'S4')!;
+
+  assert.equal(s1.namaSiswa, 'Ahmad');
+  assert.equal(s1.namaKelas, 'VII A');
+  assert.equal(s1.persentase, 100);
+  assert.equal(s1.perMateri['Aljabar'].persentase, 100);
+  assert.equal(s1.perMateri['Geometri'].persentase, 100);
+
+  assert.equal(s2.persentase, 50);
+  assert.equal(s2.perMateri['Aljabar'].persentase, 100);
+  assert.equal(s2.perMateri['Aljabar'].totalBenar, 2);
+  assert.equal(s2.perMateri['Aljabar'].totalKesempatan, 2);
+  assert.equal(s2.perMateri['Geometri'].persentase, 0);
+
+  assert.equal(s3.persentase, 25);
+  assert.equal(s3.perMateri['Aljabar'].persentase, 50);
+  assert.equal(s3.perMateri['Geometri'].persentase, 0);
+
+  assert.equal(s4.persentase, 25);
+  assert.equal(s4.perMateri['Aljabar'].persentase, 0);
+  assert.equal(s4.perMateri['Geometri'].persentase, 50);
 });
 
 test('supports ALL-class per-class answer keys and material overrides', () => {
@@ -155,8 +182,8 @@ test('respects teacher mengajar scope and deduplicates submissions by latest cre
       { id: 'M2', nama: 'IPS' }
     ],
     siswaList: [
-      { id: 'S1', nama: 'Eko', id_kelas: 'K1' },
-      { id: 'S2', nama: 'Fani', id_kelas: 'K2' }
+      { id: 'S1', nama: 'Eko', nis: '1001', id_kelas: 'K1' },
+      { id: 'S2', nama: 'Fani', nis: '1002', id_kelas: 'K2' }
     ],
     ujianList: [
       { id: 'U1', judul: 'Bab 1 Gaya', id_mapel: 'M1', id_kelas: 'ALL', jml_soal: 2, kunci_jawaban: { '1': 'A', '2': 'B' } },
@@ -179,6 +206,11 @@ test('respects teacher mengajar scope and deduplicates submissions by latest cre
   assert.equal(report.kelasStats[0].persentase, 100);
   assert.equal(report.materiStats.length, 1);
   assert.equal(report.materiStats[0].materi, 'Bab 1 Gaya');
+  assert.equal(report.studentStats.length, 1);
+  assert.equal(report.studentStats[0].namaSiswa, 'Eko');
+  assert.equal(report.studentStats[0].nis, '1001');
+  assert.equal(report.studentStats[0].persentase, 100);
+  assert.equal(report.studentStats[0].perMateri['Bab 1 Gaya'].persentase, 100);
 });
 
 test('falls back cleanly to benar_pg when kunci_jawaban is not yet configured', () => {
@@ -195,6 +227,9 @@ test('falls back cleanly to benar_pg when kunci_jawaban is not yet configured', 
   assert.equal(report.kelasStats[0].persentase, 80);
   assert.equal(report.materiStats[0].materi, 'Teks Eksposisi');
   assert.equal(report.materiStats[0].persentase, 80);
+  assert.equal(report.studentStats.length, 1);
+  assert.equal(report.studentStats[0].persentase, 80);
+  assert.equal(report.studentStats[0].perMateri['Teks Eksposisi'].persentase, 80);
 });
 
 test('computes comprehension accurately for PG Kompleks questions with multiple answers', () => {
@@ -242,4 +277,50 @@ test('computes comprehension accurately for PG Kompleks questions with multiple 
   assert.equal(q2.distribusiOpsi.C, 1);
   assert.equal(report.kelasStats[0].persentase, 75);
 });
+
+test('merges multi-exam per-student comprehension using canonical student identity', () => {
+  const report = computeComprehensionReport({
+    kelasList: [{ id: 'K1', nama: 'X A' }],
+    mapelList: [{ id: 'M1', nama: 'Fisika' }],
+    siswaList: [
+      { id: 'SIS-1', nama: 'Rina', nis: '202401', username: 'rina01', id_kelas: 'K1' }
+    ],
+    ujianList: [
+      {
+        id: 'U1',
+        judul: 'Kinematika',
+        id_mapel: 'M1',
+        id_kelas: 'K1',
+        jml_soal: 2,
+        kunci_jawaban: { '1': 'A', '2': 'B' },
+        materi_soal: { '1': 'Gerak Lurus', '2': 'Gerak Lurus' }
+      },
+      {
+        id: 'U2',
+        judul: 'Dinamika',
+        id_mapel: 'M1',
+        id_kelas: 'K1',
+        jml_soal: 2,
+        kunci_jawaban: { '1': 'C', '2': 'D' },
+        materi_soal: { '1': 'Hukum Newton', '2': 'Hukum Newton' }
+      }
+    ],
+    nilaiList: [
+      { id: 'N1', id_ujian: 'U1', id_siswa: 'SIS-1', jawaban_essay: JSON.stringify({ Soal1: 'A', Soal2: 'B' }) }, // 2/2
+      { id: 'N2', id_ujian: 'U2', id_siswa: 'rina01', jawaban_essay: JSON.stringify({ Soal1: 'C', Soal2: 'A' }) } // 1/2
+    ]
+  });
+
+  assert.equal(report.summary.totalSiswaUnik, 1);
+  assert.equal(report.studentStats.length, 1);
+  const rina = report.studentStats[0];
+  assert.equal(rina.idSiswa, 'SIS-1');
+  assert.equal(rina.jumlahUjian, 2);
+  assert.equal(rina.totalBenar, 3);
+  assert.equal(rina.totalKesempatan, 4);
+  assert.equal(rina.persentase, 75);
+  assert.equal(rina.perMateri['Gerak Lurus'].persentase, 100);
+  assert.equal(rina.perMateri['Hukum Newton'].persentase, 50);
+});
+
 

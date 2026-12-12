@@ -12,6 +12,7 @@ import { buildMonitorRows, computeMonitorAttendance, findStudentByAnyId, normali
 import { isForceFinishedStatus } from '../lib/forceFinish';
 import { safeLocalStorageGet, safeLocalStorageSet } from '../lib/browserCompat';
 import { JenisSoal, parseAnswerOptions, toggleComplexOption } from '../lib/questionTypes';
+import { buildNilaiExportCsv } from '../lib/exportNilai';
 import {
   examMatchesAnyClass,
   examMatchesClass,
@@ -780,39 +781,23 @@ export function GenericView({ menu }: { menu: string }) {
     : { sudahLoginBelumMulai: [], belumLogin: [] };
 
   const handleExportData = () => {
-    let headers = [...schema];
+    let csvContent = '';
     if (menu === 'rekap' || menu === 'katrol') {
-      headers = ['id_siswa', 'nama_siswa', 'id_ujian', 'judul_ujian', 'nama_mapel', 'nilai_asli', 'nilai_harian', 'nilai_tugas', 'nilai_katrol', 'status', 'status_koreksi'];
+      csvContent = buildNilaiExportCsv({
+        rows: filteredData,
+        siswaList,
+        kelasList,
+        ujianList,
+        mapelList,
+      });
+    } else {
+      csvContent = schema.join(',') + '\n';
+      filteredData.forEach(row => {
+        csvContent += schema.map(c => `"${String(row[c] ?? '').replace(/"/g, '""')}"`).join(',') + '\n';
+      });
     }
 
-    let csvContent = headers.join(',') + '\n';
-    filteredData.forEach(row => {
-      if (menu === 'rekap' || menu === 'katrol') {
-        const studentName = siswaList.find(s => s.id === row.id_siswa)?.nama || row.id_siswa || '';
-        const exam = ujianList.find(u => u.id === row.id_ujian);
-        const examTitle = exam?.judul || row.id_ujian || '';
-        const mapel = exam ? mapelList.find(m => m.id === exam.id_mapel) : null;
-        const mapelName = mapel?.nama || exam?.id_mapel || '';
-
-        const rowValues = [
-          row.id_siswa || '',
-          studentName,
-          row.id_ujian || '',
-          examTitle,
-          mapelName,
-          row.nilai_asli !== undefined ? row.nilai_asli : '',
-          row.nilai_harian !== undefined ? row.nilai_harian : '',
-          row.nilai_tugas !== undefined ? row.nilai_tugas : '',
-          row.nilai_katrol !== undefined ? row.nilai_katrol : '',
-          row.status || '',
-          row.status_koreksi || ''
-        ];
-        csvContent += rowValues.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',') + '\n';
-      } else {
-        csvContent += schema.map(c => `"${String(row[c] || '').replace(/"/g, '""')}"`).join(',') + '\n';
-      }
-    });
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -820,6 +805,7 @@ export function GenericView({ menu }: { menu: string }) {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const getColumnLabel = (c: string) => {
@@ -1451,7 +1437,7 @@ export function GenericView({ menu }: { menu: string }) {
                   {kelasList.map(k => <option key={k.id} value={k.id}>{k.nama || k.id}</option>)}
                 </select>
 
-                {(menu === 'data_cp' || (menu === 'input_cp' && user?.role !== 'Pengawas') || menu === 'rekap') && (
+                {(menu === 'data_cp' || (menu === 'input_cp' && user?.role !== 'Pengawas') || menu === 'rekap' || menu === 'katrol') && (
                   <button
                     type="button"
                     onClick={handleExportData}
