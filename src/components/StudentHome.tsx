@@ -11,20 +11,39 @@ export function StudentHome({ onStartExam }: { onStartExam: (exam: Ujian) => voi
   const [exams, setExams] = useState<Ujian[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const [startingExamId, setStartingExamId] = useState<string | null>(null);
   const studentId = user?.id_siswa || user?.id;
 
   useEffect(() => {
+    let cancelled = false;
     let unsub: any = null;
     if (user && studentId) {
       setLoading(true);
-      api.subscribe('get_ujian_siswa', { id_siswa: studentId, id_kelas: user.id_kelas }, (newdata) => {
-         setExams(newdata || []);
-         setLoading(false);
-      }).then(u => { unsub = u; });
+      api
+        .subscribe('get_ujian_siswa', { id_siswa: studentId, id_kelas: user.id_kelas }, (newdata) => {
+          if (cancelled) return;
+          setExams(newdata || []);
+          setLoading(false);
+        })
+        .then((u) => {
+          if (cancelled) {
+            if (typeof u === 'function') u();
+            return;
+          }
+          unsub = u;
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setLoading(false);
+          toast('Gagal memuat jadwal ujian', 'error');
+        });
+    } else {
+      setLoading(false);
     }
     return () => {
+      cancelled = true;
       if (typeof unsub === 'function') unsub();
-    }
+    };
   }, [user, studentId]);
 
   const handleStartExam = async (exam: Ujian) => {
@@ -40,20 +59,27 @@ export function StudentHome({ onStartExam }: { onStartExam: (exam: Ujian) => voi
       toast('Ujian dihentikan karena terindikasi curang. Hubungi pengawas untuk informasi lebih lanjut.', 'error');
       return;
     }
-    
-    // Simulate beginning
-    const startRes = await api.call('mulai_ujian', { id_ujian: exam.id, id_siswa: studentId });
-    
-    if (startRes.success) {
-      const examWithAnswers = {
-        ...startRes.data.ujian,
-        jawaban_sementara: startRes.data.jawaban_sementara,
-        pelanggaran: startRes.data.pelanggaran || 0,
-        started_at: startRes.data.started_at
-      };
-      onStartExam(examWithAnswers);
-    } else {
-      toast(startRes.message || 'Gagal memulai ujian', 'error');
+    if (startingExamId) return;
+
+    setStartingExamId(exam.id);
+    try {
+      const startRes = await api.call('mulai_ujian', { id_ujian: exam.id, id_siswa: studentId });
+
+      if (startRes.success) {
+        const examWithAnswers = {
+          ...startRes.data.ujian,
+          jawaban_sementara: startRes.data.jawaban_sementara,
+          pelanggaran: startRes.data.pelanggaran || 0,
+          started_at: startRes.data.started_at
+        };
+        onStartExam(examWithAnswers);
+      } else {
+        toast(startRes.message || 'Gagal memulai ujian', 'error');
+      }
+    } catch (err: any) {
+      toast('Gagal memulai ujian: ' + (err?.message || 'Koneksi bermasalah'), 'error');
+    } finally {
+      setStartingExamId(null);
     }
   };
 

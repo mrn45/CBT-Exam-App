@@ -48,24 +48,38 @@ export function AdminHome({ onOpenBackup }: { onOpenBackup?: () => void }) {
   };
 
   const fetchStats = async () => {
-    const res = await api.call('get_dashboard_stats');
-    if (res.success) setStats(res.data);
+    try {
+      const res = await api.call('get_dashboard_stats');
+      if (res.success) setStats(res.data);
+    } catch (err) {
+      console.warn('Gagal memuat statistik dasbor:', err);
+    }
   };
 
   const fetchToken = async () => {
-    const res = await api.call('get_active_token');
-    if (res.success) {
-      setTokenInfo(res.data);
-      setTimeLeft(Math.floor((res.data.expiry - Date.now()) / 1000));
+    try {
+      const res = await api.call('get_active_token');
+      if (res.success) {
+        setTokenInfo(res.data);
+        setTimeLeft(Math.max(0, Math.floor((res.data.expiry - Date.now()) / 1000)));
+      }
+    } catch (err) {
+      console.warn('Gagal memuat token aktif:', err);
     }
   };
 
   const forceRefreshToken = async () => {
-    const res = await api.call('force_new_token');
-    if (res.success) {
-      setTokenInfo(res.data);
-      setTimeLeft(Math.floor((res.data.expiry - Date.now()) / 1000));
-      toast('Token Baru Digenerate!', 'success');
+    try {
+      const res = await api.call('force_new_token');
+      if (res.success) {
+        setTokenInfo(res.data);
+        setTimeLeft(Math.max(0, Math.floor((res.data.expiry - Date.now()) / 1000)));
+        toast('Token Baru Digenerate!', 'success');
+      } else {
+        toast(res.message || 'Gagal membuat token baru', 'error');
+      }
+    } catch (err: any) {
+      toast('Gagal membuat token baru: ' + (err?.message || 'Error'), 'error');
     }
   };
 
@@ -75,13 +89,26 @@ export function AdminHome({ onOpenBackup }: { onOpenBackup?: () => void }) {
   };
 
   useEffect(() => {
+    let cancelled = false;
     let unsubStats: any = null;
-    api.subscribe('get_dashboard_stats', {}, (newdata) => {
-       if (newdata) setStats(newdata);
-    }).then(u => { unsubStats = u; });
+    api
+      .subscribe('get_dashboard_stats', {}, (newdata) => {
+        if (!cancelled && newdata) setStats(newdata);
+      })
+      .then((u) => {
+        if (cancelled) {
+          if (typeof u === 'function') u();
+          return;
+        }
+        unsubStats = u;
+      })
+      .catch(() => {
+        if (!cancelled) fetchStats();
+      });
     fetchToken();
-    
+
     return () => {
+      cancelled = true;
       if (typeof unsubStats === 'function') unsubStats();
     };
   }, []);

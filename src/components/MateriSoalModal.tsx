@@ -7,6 +7,7 @@ import { KelasRecord, UjianRecord } from '../lib/comprehension';
 import { api } from '../lib/api';
 import { useApp } from '../lib/context';
 import { isExamMultiClass } from '../lib/examClasses';
+import { normalizeId } from '../lib/examMonitoring';
 
 interface CPRecord {
   id: string;
@@ -45,7 +46,7 @@ export function MateriSoalModal({
   const [saving, setSaving] = useState(false);
 
   const selectedUjian = useMemo(
-    () => ujianList.find(u => u.id === selectedUjianId) || null,
+    () => ujianList.find(u => normalizeId(u.id) === normalizeId(selectedUjianId)) || null,
     [ujianList, selectedUjianId]
   );
 
@@ -62,18 +63,18 @@ export function MateriSoalModal({
   const cpSuggestions = useMemo(() => {
     if (!selectedUjian) return [];
     const matching = cpList
-      .filter(cp => !selectedUjian.id_mapel || cp.id_mapel === selectedUjian.id_mapel)
-      .map(cp => (cp.capaian_pembelajaran || '').trim())
+      .filter(cp => !selectedUjian.id_mapel || normalizeId(cp.id_mapel) === normalizeId(selectedUjian.id_mapel))
+      .map(cp => String(cp.capaian_pembelajaran || '').trim())
       .filter(Boolean);
     return Array.from(new Set(matching));
   }, [cpList, selectedUjian]);
 
   useEffect(() => {
     if (!isOpen) return;
-    const initialId =
-      (defaultUjianId && ujianList.some(u => u.id === defaultUjianId) ? defaultUjianId : '') ||
-      ujianList[0]?.id ||
-      '';
+    const matchedDefault = defaultUjianId
+      ? ujianList.find(u => normalizeId(u.id) === normalizeId(defaultUjianId))
+      : undefined;
+    const initialId = matchedDefault?.id || ujianList[0]?.id || '';
     setSelectedUjianId(initialId);
   }, [isOpen, defaultUjianId, ujianList]);
 
@@ -161,7 +162,7 @@ export function MateriSoalModal({
           nama_user: user.nama || user.username,
           role: user.role,
           aktivitas: `Mengatur pemetaan materi per soal untuk ujian ${selectedUjian.judul || selectedUjian.id}`
-        });
+        }).catch(() => {});
       }
 
       api.invalidateCache('ujian');

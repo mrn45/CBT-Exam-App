@@ -7,6 +7,7 @@ import {
   parseAnswerOptions
 } from './questionTypes';
 import { examMatchesAnyClass, isExamMultiClass, parseExamClassIds } from './examClasses';
+import { normalizeId } from './examMonitoring';
 
 export interface KelasRecord {
   id: string;
@@ -273,19 +274,20 @@ export function getQuestionMateri(
   kelasId?: string
 ): string {
   const key = String(nomor);
+  const kId = normalizeId(kelasId);
   if (
     isExamMultiClass(ujian.id_kelas) &&
-    kelasId &&
+    kId &&
     ujian.materi_soal_kelas &&
-    ujian.materi_soal_kelas[kelasId]
+    ujian.materi_soal_kelas[kId]
   ) {
-    const classTag = ujian.materi_soal_kelas[kelasId][key]?.trim();
+    const classTag = String(ujian.materi_soal_kelas[kId][key] ?? '').trim();
     if (classTag) return classTag;
   }
-  const examTag = ujian.materi_soal?.[key]?.trim();
+  const examTag = String(ujian.materi_soal?.[key] ?? '').trim();
   if (examTag) return examTag;
 
-  return (ujian.judul || '').trim() || 'Materi Umum';
+  return String(ujian.judul ?? '').trim() || 'Materi Umum';
 }
 
 /**
@@ -295,8 +297,8 @@ export function getTeacherScope(mengajar?: MengajarAssignment[]) {
   if (!mengajar || !Array.isArray(mengajar) || mengajar.length === 0) {
     return { isAllKelas: true, isAllMapel: true, allowedKelas: new Set<string>(), allowedMapel: new Set<string>() };
   }
-  const allowedKelas = new Set(mengajar.map(m => m.id_kelas).filter(Boolean));
-  const allowedMapel = new Set(mengajar.map(m => m.id_mapel).filter(Boolean));
+  const allowedKelas = new Set(mengajar.map(m => normalizeId(m.id_kelas)).filter(Boolean));
+  const allowedMapel = new Set(mengajar.map(m => normalizeId(m.id_mapel)).filter(Boolean));
   return {
     isAllKelas: allowedKelas.has('ALL') || allowedKelas.size === 0,
     isAllMapel: allowedMapel.has('ALL') || allowedMapel.size === 0,
@@ -311,8 +313,10 @@ export function getTeacherScope(mengajar?: MengajarAssignment[]) {
 export function deduplicateNilai(nilaiList: NilaiRecord[]): NilaiRecord[] {
   const latestMap = new Map<string, NilaiRecord>();
   for (const n of nilaiList) {
-    if (!n.id_ujian || !n.id_siswa) continue;
-    const compositeKey = `${n.id_ujian}__${n.id_siswa}`;
+    const ujianId = normalizeId(n.id_ujian);
+    const siswaId = normalizeId(n.id_siswa);
+    if (!ujianId || !siswaId) continue;
+    const compositeKey = `${ujianId}__${siswaId}`;
     const existing = latestMap.get(compositeKey);
     if (!existing) {
       latestMap.set(compositeKey, n);
@@ -355,21 +359,35 @@ export function computeComprehensionReport(params: {
   const scope = getTeacherScope(mengajar);
 
   const kelasNameMap = new Map<string, string>();
-  kelasList.forEach(k => kelasNameMap.set(k.id, k.nama || k.id));
+  kelasList.forEach(k => {
+    const kId = normalizeId(k.id);
+    if (kId) kelasNameMap.set(kId, String(k.nama || kId));
+  });
 
   const mapelNameMap = new Map<string, string>();
-  mapelList.forEach(m => mapelNameMap.set(m.id, m.nama || m.id));
+  mapelList.forEach(m => {
+    const mId = normalizeId(m.id);
+    if (mId) mapelNameMap.set(mId, String(m.nama || mId));
+  });
 
   const siswaMap = new Map<string, SiswaRecord>();
   siswaList.forEach(s => {
-    siswaMap.set(s.id, s);
-    if (s.nis) siswaMap.set(s.nis, s);
-    if (s.username) siswaMap.set(s.username, s);
+    const sId = normalizeId(s.id);
+    if (sId) siswaMap.set(sId, s);
+    const sNis = normalizeId(s.nis);
+    if (sNis) siswaMap.set(sNis, s);
+    const sUser = normalizeId(s.username);
+    if (sUser) siswaMap.set(sUser, s);
   });
+
+  const filterMapelId = normalizeId(filters.idMapel);
+  const filterUjianId = normalizeId(filters.idUjian);
+  const filterKelasId = normalizeId(filters.idKelas);
 
   // Scope ujian to teacher's allowed mapels & classes
   const scopedUjianList = ujianList.filter(u => {
-    if (!scope.isAllMapel && u.id_mapel && u.id_mapel !== 'ALL' && !scope.allowedMapel.has(u.id_mapel)) {
+    const uMapel = normalizeId(u.id_mapel);
+    if (!scope.isAllMapel && uMapel && uMapel !== 'ALL' && !scope.allowedMapel.has(uMapel)) {
       return false;
     }
     if (!scope.isAllKelas && u.id_kelas && !examMatchesAnyClass(u.id_kelas, scope.allowedKelas)) {
@@ -379,17 +397,21 @@ export function computeComprehensionReport(params: {
   });
 
   const ujianMap = new Map<string, UjianRecord>();
-  scopedUjianList.forEach(u => ujianMap.set(u.id, u));
+  scopedUjianList.forEach(u => {
+    const uId = normalizeId(u.id);
+    if (uId) ujianMap.set(uId, u);
+  });
 
   // Filter exams by mapel / ujian dropdown
   const filteredUjianIds = new Set(
     scopedUjianList
       .filter(u => {
-        if (filters.idMapel && u.id_mapel !== filters.idMapel) return false;
-        if (filters.idUjian && u.id !== filters.idUjian) return false;
+        if (filterMapelId && normalizeId(u.id_mapel) !== filterMapelId) return false;
+        if (filterUjianId && normalizeId(u.id) !== filterUjianId) return false;
         return true;
       })
-      .map(u => u.id)
+      .map(u => normalizeId(u.id))
+      .filter(Boolean)
   );
 
   // Deduplicate nilai and resolve student + class
@@ -417,7 +439,8 @@ export function computeComprehensionReport(params: {
 
   // Pre-collect available materi from filtered exams (even before filtering by materi)
   scopedUjianList.forEach(u => {
-    if (!filteredUjianIds.has(u.id)) return;
+    const uId = normalizeId(u.id);
+    if (!filteredUjianIds.has(uId)) return;
     const jml = Number(u.jml_soal) || 0;
     let foundTagged = false;
     if (u.materi_soal) {
@@ -442,34 +465,36 @@ export function computeComprehensionReport(params: {
     }
     // Check if any question falls back to exam title
     if (!foundTagged || jml > Object.keys(u.materi_soal || {}).length) {
-      availableMateriSet.add((u.judul || '').trim() || 'Materi Umum');
+      availableMateriSet.add(String(u.judul || '').trim() || 'Materi Umum');
     }
   });
 
   for (const n of dedupedNilai) {
-    if (!filteredUjianIds.has(n.id_ujian)) continue;
-    const ujian = ujianMap.get(n.id_ujian);
+    const nUjianId = normalizeId(n.id_ujian);
+    const nSiswaId = normalizeId(n.id_siswa);
+    if (!filteredUjianIds.has(nUjianId)) continue;
+    const ujian = ujianMap.get(nUjianId);
     if (!ujian) continue;
 
-    const siswa = siswaMap.get(n.id_siswa);
+    const siswa = siswaMap.get(nSiswaId);
     const singleExamKelas = !isExamMultiClass(ujian.id_kelas) ? parseExamClassIds(ujian.id_kelas)[0] || '' : '';
-    const idKelas = siswa?.id_kelas || singleExamKelas || 'UNKNOWN';
+    const idKelas = normalizeId(siswa?.id_kelas) || normalizeId(singleExamKelas) || 'UNKNOWN';
 
     // Scope to teacher's allowed classes
     if (!scope.isAllKelas && idKelas !== 'UNKNOWN' && !scope.allowedKelas.has(idKelas)) {
       continue;
     }
     // Apply UI class filter
-    if (filters.idKelas && idKelas !== filters.idKelas) {
+    if (filterKelasId && idKelas !== filterKelasId) {
       continue;
     }
 
-    const namaKelas = idKelas === 'UNKNOWN' ? 'Tanpa Kelas' : (kelasNameMap.get(idKelas) || idKelas);
-    const studentKey = siswa?.id || n.id_siswa;
-    const namaSiswa = siswa?.nama || siswa?.username || n.id_siswa;
-    const nis = siswa?.nis || '';
-    const idMapel = ujian.id_mapel || '';
-    const namaMapel = mapelNameMap.get(idMapel) || idMapel || 'Umum';
+    const namaKelas = idKelas === 'UNKNOWN' ? 'Tanpa Kelas' : String(kelasNameMap.get(idKelas) || idKelas);
+    const studentKey = normalizeId(siswa?.id) || nSiswaId;
+    const namaSiswa = String(siswa?.nama || siswa?.username || nSiswaId || 'Siswa');
+    const nis = String(siswa?.nis ?? '').trim();
+    const idMapel = normalizeId(ujian.id_mapel);
+    const namaMapel = String(mapelNameMap.get(idMapel) || idMapel || 'Umum');
     const kunciMap = getExamAnswerKey(ujian, idKelas);
     const jmlSoal = Number(ujian.jml_soal) || Object.keys(kunciMap).length || 0;
     const answers = parseStudentAnswers(n.jawaban_essay);
@@ -484,7 +509,8 @@ export function computeComprehensionReport(params: {
     }
 
     if (!hasPerQuestionKeys && jmlSoal > 0) {
-      examsMissingKeysMap.set(ujian.id, ujian.judul || ujian.id);
+      const uId = normalizeId(ujian.id);
+      examsMissingKeysMap.set(uId, String(ujian.judul || uId));
     }
 
     submissions.push({
@@ -674,8 +700,9 @@ export function computeComprehensionReport(params: {
         const studentAns = answers[no] || '';
         const isCorrect = isAnswerCorrect(studentAns, kunci, jenisSoal);
 
+        const ujianId = normalizeId(ujian.id);
         // Question aggregation (include class scope if ALL exam uses per-class keys that differ)
-        const qKey = `${ujian.id}__${no}__${materi}`;
+        const qKey = `${ujianId}__${no}__${materi}`;
         let qAgg = questionAggMap.get(qKey);
         if (!qAgg) {
           const dist: Record<string, number> = {};
@@ -683,8 +710,8 @@ export function computeComprehensionReport(params: {
           dist.kosong = 0;
           qAgg = {
             key: qKey,
-            idUjian: ujian.id,
-            judulUjian: ujian.judul || ujian.id,
+            idUjian: ujianId,
+            judulUjian: String(ujian.judul || ujianId),
             idMapel,
             namaMapel,
             nomor: no,
@@ -774,7 +801,7 @@ export function computeComprehensionReport(params: {
       }
     } else {
       // Fallback when exam has no per-question answer keys yet, but has aggregate `benar_pg`
-      const fallbackMateri = (ujian.judul || '').trim() || 'Materi Umum';
+      const fallbackMateri = String(ujian.judul ?? '').trim() || 'Materi Umum';
       availableMateriSet.add(fallbackMateri);
       if (filters.materi && fallbackMateri !== filters.materi) {
         continue;
@@ -787,9 +814,10 @@ export function computeComprehensionReport(params: {
 
       uniqueStudents.add(studentKey);
 
+      const ujianId = normalizeId(ujian.id);
       const mAgg = ensureMateriAgg(fallbackMateri, idMapel, namaMapel);
       for (let no = 1; no <= jmlSoal; no++) {
-        mAgg.questionKeys.add(`${ujian.id}__${no}`);
+        mAgg.questionKeys.add(`${ujianId}__${no}`);
       }
       mAgg.studentIds.add(studentKey);
       mAgg.totalKesempatan += jmlSoal;

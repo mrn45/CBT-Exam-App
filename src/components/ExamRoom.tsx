@@ -47,17 +47,9 @@ import {
   getFullscreenElementCompat,
   addFullscreenChangeListener
 } from '../lib/browserCompat';
+import { toPdfEmbedUrl } from '../lib/soalPreview';
 
-const getEmbedUrl = (url: string) => {
-  if (!url) return '';
-  if (url.includes('drive.google.com')) {
-    const match = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
-    if (match && match[1]) {
-      return `https://drive.google.com/file/d/${match[1]}/preview`;
-    }
-  }
-  return url;
-};
+const getEmbedUrl = (url: string) => toPdfEmbedUrl(url);
 
 interface SecurityWarningState {
   count: number;
@@ -140,35 +132,41 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
       const count = options?.pelanggaran ?? violationCountRef.current;
       const alasan = options?.alasanPelanggaran || (isCheating ? reason : '');
 
-      const res = await api.call('submit_ujian', {
-        id_ujian: exam.id,
-        id_siswa: studentId,
-        id_kelas: user?.id_kelas,
-        jawaban: answersRef.current,
-        jml_essay: exam.jml_essay,
-        terindikasi_curang: isCheating,
-        dipaksa_selesai: isDipaksaSelesai,
-        pelanggaran: count,
-        alasan_pelanggaran: alasan
-      });
+      try {
+        const res = await api.call('submit_ujian', {
+          id_ujian: exam.id,
+          id_siswa: studentId,
+          id_kelas: user?.id_kelas,
+          jawaban: answersRef.current,
+          jml_essay: Number(exam.jml_essay) || 0,
+          terindikasi_curang: isCheating,
+          dipaksa_selesai: isDipaksaSelesai,
+          pelanggaran: count,
+          alasan_pelanggaran: alasan
+        });
 
-      if (res.success) {
-        localforage.removeItem(`exam_${exam.id}_${studentId}`).catch(() => {});
-        if (startStorageKey) safeLocalStorageRemove(startStorageKey);
-        if (isCheating && user) {
-          api.call('add_activity_log', {
-            id_user: studentId || user.username,
-            nama_user: user.nama || user.username,
-            role: user.role,
-            aktivitas: `Ujian "${exam.judul}" dihentikan paksa (Terindikasi Curang - ${count} pelanggaran: ${alasan})`
-          });
+        if (res.success) {
+          localforage.removeItem(`exam_${exam.id}_${studentId}`).catch(() => {});
+          if (startStorageKey) safeLocalStorageRemove(startStorageKey);
+          if (isCheating && user) {
+            api.call('add_activity_log', {
+              id_user: studentId || user.username,
+              nama_user: user.nama || user.username,
+              role: user.role,
+              aktivitas: `Ujian "${exam.judul}" dihentikan paksa (Terindikasi Curang - ${count} pelanggaran: ${alasan})`
+            }).catch(() => {});
+          }
+          exitFullscreenSafe();
+          toast(reason, isCheating ? 'error' : 'info');
+          onComplete();
+        } else {
+          isSubmittingRef.current = false;
+          toast('Gagal mengumpulkan: ' + res.message, 'error');
+          setSubmitting(false);
         }
-        exitFullscreenSafe();
-        toast(reason, isCheating ? 'error' : 'info');
-        onComplete();
-      } else {
+      } catch (err: any) {
         isSubmittingRef.current = false;
-        toast('Gagal mengumpulkan: ' + res.message, 'error');
+        toast('Gagal mengumpulkan: ' + (err?.message || 'Koneksi bermasalah, silakan coba lagi.'), 'error');
         setSubmitting(false);
       }
     },
@@ -180,20 +178,24 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
     forceSubmitRef.current = forceSubmit;
   }, [forceSubmit]);
 
+  const safeJmlSoal = Math.max(0, Number(exam.jml_soal) || 0);
+  const safeJmlEssay = Math.max(0, Number(exam.jml_essay) || 0);
+  const safeJmlOpsi = Number(exam.jml_opsi) === 5 ? 5 : 4;
+
   // Derive questions based strictly on exam structure info
-  const pgQuestions = Array.from({ length: exam.jml_soal }, (_, i) => ({
+  const pgQuestions = Array.from({ length: safeJmlSoal }, (_, i) => ({
     id: `Soal${i + 1}`,
     nomor: i + 1
   }));
-  const essayQuestions = Array.from({ length: exam.jml_essay }, (_, i) => ({
+  const essayQuestions = Array.from({ length: safeJmlEssay }, (_, i) => ({
     id: `essay_${i + 1}`,
-    nomor: exam.jml_soal + i + 1
+    nomor: safeJmlSoal + i + 1
   }));
 
-  const options = exam.jml_opsi === 4 ? ['A', 'B', 'C', 'D'] : ['A', 'B', 'C', 'D', 'E'];
-  const totalQuestions = exam.jml_soal + exam.jml_essay;
+  const options = safeJmlOpsi === 4 ? ['A', 'B', 'C', 'D'] : ['A', 'B', 'C', 'D', 'E'];
+  const totalQuestions = safeJmlSoal + safeJmlEssay;
   const answeredCount = Object.keys(answers).filter(k => answers[k] && answers[k].trim() !== '').length;
-  const progressPercent = Math.round((answeredCount / totalQuestions) * 100) || 0;
+  const progressPercent = totalQuestions > 0 ? Math.round((answeredCount / totalQuestions) * 100) || 0 : 0;
 
   const [savingState, setSavingState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
 
@@ -238,10 +240,11 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
   // Listen to single progress document for instant proctor force-submit + 60s fallback heal check
   useEffect(() => {
     if (!exam?.id || !studentId || !answersHydrated) return;
+    let cancelled = false;
     let unsub: (() => void) | null = null;
     api
       .subscribe('get_progres_doc', { id_ujian: exam.id, id_siswa: studentId }, progDoc => {
-        if (!progDoc || isSubmittingRef.current) return;
+        if (cancelled || !progDoc || isSubmittingRef.current) return;
         const st = String(progDoc.status || '').toLowerCase();
         if (progDoc.force_submit || progDoc.dipaksa_selesai || st === 'dipaksa selesai') {
           forceSubmitRef.current(
@@ -251,12 +254,16 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
         }
       })
       .then(u => {
+        if (cancelled) {
+          if (typeof u === 'function') u();
+          return;
+        }
         if (typeof u === 'function') unsub = u;
       })
       .catch(() => {});
 
     const poll = setInterval(() => {
-      if (isSubmittingRef.current) return;
+      if (cancelled || isSubmittingRef.current) return;
       const currentAnswers = answersRef.current;
       const currentAnsweredCount = Object.keys(currentAnswers).filter(
         k => currentAnswers[k] && currentAnswers[k].trim() !== ''
@@ -282,6 +289,7 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
         .catch(() => {});
     }, 60000);
     return () => {
+      cancelled = true;
       if (typeof unsub === 'function') unsub();
       clearInterval(poll);
     };
@@ -844,24 +852,30 @@ export function ExamRoom({ exam, onComplete }: { exam: Ujian; onComplete: () => 
     isSubmittingRef.current = true;
     setShowConfirm(false);
     setSubmitting(true);
-    const res = await api.call('submit_ujian', {
-      id_ujian: exam.id,
-      id_siswa: studentId,
-      id_kelas: user?.id_kelas,
-      jawaban: answers,
-      jml_essay: exam.jml_essay,
-      terindikasi_curang: false,
-      pelanggaran: violationCountRef.current
-    });
-    if (res.success) {
-      localforage.removeItem(`exam_${exam.id}_${studentId}`).catch(() => {});
-      if (startStorageKey) safeLocalStorageRemove(startStorageKey);
-      exitFullscreenSafe();
-      toast('Lembar jawaban berhasil dikumpulkan', 'success');
-      onComplete();
-    } else {
+    try {
+      const res = await api.call('submit_ujian', {
+        id_ujian: exam.id,
+        id_siswa: studentId,
+        id_kelas: user?.id_kelas,
+        jawaban: answers,
+        jml_essay: safeJmlEssay,
+        terindikasi_curang: false,
+        pelanggaran: violationCountRef.current
+      });
+      if (res.success) {
+        localforage.removeItem(`exam_${exam.id}_${studentId}`).catch(() => {});
+        if (startStorageKey) safeLocalStorageRemove(startStorageKey);
+        exitFullscreenSafe();
+        toast('Lembar jawaban berhasil dikumpulkan', 'success');
+        onComplete();
+      } else {
+        isSubmittingRef.current = false;
+        toast('Gagal mengumpulkan: ' + res.message, 'error');
+        setSubmitting(false);
+      }
+    } catch (err: any) {
       isSubmittingRef.current = false;
-      toast('Gagal mengumpulkan: ' + res.message, 'error');
+      toast('Gagal mengumpulkan: ' + (err?.message || 'Koneksi bermasalah, silakan coba lagi.'), 'error');
       setSubmitting(false);
     }
   };

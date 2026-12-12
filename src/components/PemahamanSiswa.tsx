@@ -43,6 +43,7 @@ import {
 } from '../lib/comprehension';
 import { MateriSoalModal } from './MateriSoalModal';
 import { examMatchesAnyClass } from '../lib/examClasses';
+import { normalizeId } from '../lib/examMonitoring';
 
 type ActiveTab = 'ringkasan' | 'materi' | 'siswa' | 'soal';
 type QuestionSort = 'nomor' | 'terendah' | 'tertinggi';
@@ -125,8 +126,9 @@ export function PemahamanSiswa() {
       setSiswaList(siswaRes.data || []);
       setNilaiList(nilaiRes.data || []);
       setCpList(cpRes.data || []);
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Gagal memuat analisis pemahaman siswa:', err);
+      toast('Gagal memuat data analisis pemahaman siswa', 'error');
     } finally {
       setLoading(false);
     }
@@ -142,30 +144,31 @@ export function PemahamanSiswa() {
 
   const scopedMapelList = useMemo(() => {
     if (teacherScope.isAllMapel) return mapelList;
-    return mapelList.filter(m => teacherScope.allowedMapel.has(m.id));
+    return mapelList.filter(m => teacherScope.allowedMapel.has(normalizeId(m.id)));
   }, [mapelList, teacherScope]);
 
   const scopedKelasList = useMemo(() => {
     if (teacherScope.isAllKelas) return kelasList;
-    return kelasList.filter(k => teacherScope.allowedKelas.has(k.id));
+    return kelasList.filter(k => teacherScope.allowedKelas.has(normalizeId(k.id)));
   }, [kelasList, teacherScope]);
 
   const scopedUjianList = useMemo(() => {
     return ujianList.filter(u => {
-      if (!teacherScope.isAllMapel && u.id_mapel && u.id_mapel !== 'ALL' && !teacherScope.allowedMapel.has(u.id_mapel)) {
+      const uMapel = normalizeId(u.id_mapel);
+      if (!teacherScope.isAllMapel && uMapel && uMapel !== 'ALL' && !teacherScope.allowedMapel.has(uMapel)) {
         return false;
       }
       if (!teacherScope.isAllKelas && u.id_kelas && !examMatchesAnyClass(u.id_kelas, teacherScope.allowedKelas)) {
         return false;
       }
-      if (filterMapel && u.id_mapel !== filterMapel) return false;
+      if (filterMapel && uMapel !== normalizeId(filterMapel)) return false;
       return true;
     });
   }, [ujianList, teacherScope, filterMapel]);
 
   // Reset dependent filters when parent filter changes
   useEffect(() => {
-    if (filterUjian && !scopedUjianList.some(u => u.id === filterUjian)) {
+    if (filterUjian && !scopedUjianList.some(u => normalizeId(u.id) === normalizeId(filterUjian))) {
       setFilterUjian('');
     }
   }, [scopedUjianList, filterUjian]);
@@ -198,8 +201,8 @@ export function PemahamanSiswa() {
     const filtered = report.questionStats.filter(q => {
       if (!qLower) return true;
       return (
-        q.materi.toLowerCase().includes(qLower) ||
-        q.judulUjian.toLowerCase().includes(qLower) ||
+        String(q.materi || '').toLowerCase().includes(qLower) ||
+        String(q.judulUjian || '').toLowerCase().includes(qLower) ||
         `no ${q.nomor}`.includes(qLower) ||
         `no. ${q.nomor}`.includes(qLower) ||
         String(q.nomor) === qLower
@@ -212,7 +215,7 @@ export function PemahamanSiswa() {
     } else if (questionSort === 'tertinggi') {
       sorted.sort((a, b) => b.persentase - a.persentase || a.nomor - b.nomor);
     } else {
-      sorted.sort((a, b) => a.judulUjian.localeCompare(b.judulUjian, 'id') || a.nomor - b.nomor);
+      sorted.sort((a, b) => String(a.judulUjian || '').localeCompare(String(b.judulUjian || ''), 'id') || a.nomor - b.nomor);
     }
     return sorted;
   }, [report.questionStats, questionSearch, questionSort]);
@@ -222,19 +225,19 @@ export function PemahamanSiswa() {
     const filtered = report.studentStats.filter(s => {
       if (!qLower) return true;
       return (
-        s.namaSiswa.toLowerCase().includes(qLower) ||
-        s.nis.toLowerCase().includes(qLower) ||
-        s.namaKelas.toLowerCase().includes(qLower)
+        String(s.namaSiswa || '').toLowerCase().includes(qLower) ||
+        String(s.nis || '').toLowerCase().includes(qLower) ||
+        String(s.namaKelas || '').toLowerCase().includes(qLower)
       );
     });
 
     const sorted = [...filtered];
     if (studentSort === 'tertinggi') {
-      sorted.sort((a, b) => b.persentase - a.persentase || a.namaSiswa.localeCompare(b.namaSiswa, 'id'));
+      sorted.sort((a, b) => b.persentase - a.persentase || String(a.namaSiswa || '').localeCompare(String(b.namaSiswa || ''), 'id'));
     } else if (studentSort === 'terendah') {
-      sorted.sort((a, b) => a.persentase - b.persentase || a.namaSiswa.localeCompare(b.namaSiswa, 'id'));
+      sorted.sort((a, b) => a.persentase - b.persentase || String(a.namaSiswa || '').localeCompare(String(b.namaSiswa || ''), 'id'));
     } else {
-      sorted.sort((a, b) => a.namaKelas.localeCompare(b.namaKelas, 'id') || a.namaSiswa.localeCompare(b.namaSiswa, 'id'));
+      sorted.sort((a, b) => String(a.namaKelas || '').localeCompare(String(b.namaKelas || ''), 'id') || String(a.namaSiswa || '').localeCompare(String(b.namaSiswa || ''), 'id'));
     }
     return sorted;
   }, [report.studentStats, studentSearch, studentSort]);

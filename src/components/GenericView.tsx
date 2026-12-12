@@ -63,6 +63,7 @@ export function GenericView({ menu }: { menu: string }) {
   };
 
   useEffect(() => {
+    let active = true;
     setFilterMapel('');
     setFilterKelas('');
     setSearchQuery('');
@@ -76,8 +77,10 @@ export function GenericView({ menu }: { menu: string }) {
             api.call('get_siswa'),
             api.call('get_ujian'),
           ]);
+          if (!active) return;
+          const isTeacherRole = user?.role === 'Pengawas' || user?.role === 'Guru';
           let mList = [...(mapelRes.data || [])];
-          if (user?.role === 'Pengawas' && user?.mengajar && Array.isArray(user.mengajar)) {
+          if (isTeacherRole && user?.mengajar && Array.isArray(user.mengajar)) {
             const allowedMapel = user.mengajar.map((m: any) => normalizeId(m.id_mapel));
             const isAllMapel = allowedMapel.includes('ALL');
             if (!isAllMapel) {
@@ -86,7 +89,7 @@ export function GenericView({ menu }: { menu: string }) {
           }
           setMapelList(mList);
           let kList = [...(kelasRes.data || [])];
-          if (user?.role === 'Pengawas' && user?.mengajar && Array.isArray(user.mengajar)) {
+          if (isTeacherRole && user?.mengajar && Array.isArray(user.mengajar)) {
             const allowedKelas = user.mengajar.map((m: any) => normalizeId(m.id_kelas));
             const isAllKelas = allowedKelas.includes('ALL');
             if (!isAllKelas) {
@@ -96,7 +99,7 @@ export function GenericView({ menu }: { menu: string }) {
           setKelasList(kList);
           setSiswaList(siswaRes.data || []);
           setUjianList(ujianRes.data || []);
-          if (menu === 'monitor') {
+          if (menu === 'monitor' && active) {
             await refreshMonitorMeta();
           }
         } catch (e) {
@@ -105,7 +108,10 @@ export function GenericView({ menu }: { menu: string }) {
       };
       fetchFilters();
     }
-  }, [menu]);
+    return () => {
+      active = false;
+    };
+  }, [menu, user?.role, user?.mengajar]);
 
   const getColName = () => {
     if (menu === 'data_kelas') return 'kelas';
@@ -136,22 +142,33 @@ export function GenericView({ menu }: { menu: string }) {
     if (menu === 'monitor') endpoint = 'get_progres';
     if (menu === 'log_aktivitas') endpoint = 'get_log_aktivitas';
     
+    let cancelled = false;
     let unsub: any = null;
     if (endpoint) {
       setLoading(true);
       if (menu === 'monitor' && !realTimeRefresh) {
         api.call(endpoint, {}).then((r) => {
+          if (cancelled) return;
           setData(r.data || []);
           setLoading(false);
-        }).catch(e => {
+        }).catch(() => {
+          if (cancelled) return;
           toast('Gagal memuat data dari database', 'error');
           setLoading(false);
         });
       } else {
         api.subscribe(endpoint, {}, (newdata) => {
-           setData(newdata || []);
-           setLoading(false);
-        }).then(u => { unsub = u; }).catch(e => {
+          if (cancelled) return;
+          setData(newdata || []);
+          setLoading(false);
+        }).then(u => {
+          if (cancelled) {
+            if (typeof u === 'function') u();
+            return;
+          }
+          unsub = u;
+        }).catch(() => {
+          if (cancelled) return;
           toast('Gagal memuat data dari database real-time', 'error');
           setLoading(false);
         });
@@ -162,6 +179,7 @@ export function GenericView({ menu }: { menu: string }) {
     }
     
     return () => {
+      cancelled = true;
       if (typeof unsub === 'function') unsub();
     }
   }, [menu, realTimeRefresh]);
@@ -204,15 +222,21 @@ export function GenericView({ menu }: { menu: string }) {
     setModalOpen(true);
   };
   
+  const parseScoreInput = (val: unknown): number => {
+    if (val === '' || val === null || val === undefined) return 0;
+    const parsed = parseFloat(String(val));
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+
   const handleProsesKatrol = async (row: any) => {
     try {
-      const harian = parseFloat(inlineValues[row.id]?.nilai_harian ?? row.nilai_harian ?? '0');
-      const tugas = parseFloat(inlineValues[row.id]?.nilai_tugas ?? row.nilai_tugas ?? '0');
+      const harian = parseScoreInput(inlineValues[row.id]?.nilai_harian ?? row.nilai_harian);
+      const tugas = parseScoreInput(inlineValues[row.id]?.nilai_tugas ?? row.nilai_tugas);
       const isCustomJawabanBenar = settings?.tampilkan_jawaban_benar === true;
-      const ujian = parseFloat(isCustomJawabanBenar ? (inlineValues[row.id]?.nilai_asli ?? row.nilai_asli ?? '0') : (row.nilai_asli ?? '0'));
+      const ujian = parseScoreInput(isCustomJawabanBenar ? (inlineValues[row.id]?.nilai_asli ?? row.nilai_asli) : row.nilai_asli);
       
       const akhir = (harian * 0.4) + (tugas * 0.2) + (ujian * 0.4);
-      const nilai_katrol = Math.round(akhir);
+      const nilai_katrol = Number.isFinite(akhir) ? Math.round(akhir) : 0;
       
       const updateData: any = {
         nilai_harian: harian,
@@ -230,7 +254,7 @@ export function GenericView({ menu }: { menu: string }) {
           nama_user: user.nama || user.username,
           role: user.role,
           aktivitas: `Memproses katrol/nilai akhir untuk siswa ID: ${row.id_siswa}`
-        });
+        }).catch(() => {});
       }
       toast('Nilai akhir berhasil diproses', 'success');
     } catch (err: any) {
@@ -244,13 +268,13 @@ export function GenericView({ menu }: { menu: string }) {
       toast('Memproses nilai akhir semua siswa...', 'success');
       
       const promises = filteredData.map(row => {
-        const harian = parseFloat(inlineValues[row.id]?.nilai_harian ?? row.nilai_harian ?? '0');
-        const tugas = parseFloat(inlineValues[row.id]?.nilai_tugas ?? row.nilai_tugas ?? '0');
+        const harian = parseScoreInput(inlineValues[row.id]?.nilai_harian ?? row.nilai_harian);
+        const tugas = parseScoreInput(inlineValues[row.id]?.nilai_tugas ?? row.nilai_tugas);
         const isCustomJawabanBenar = settings?.tampilkan_jawaban_benar === true;
-        const ujian = parseFloat(isCustomJawabanBenar ? (inlineValues[row.id]?.nilai_asli ?? row.nilai_asli ?? '0') : (row.nilai_asli ?? '0'));
+        const ujian = parseScoreInput(isCustomJawabanBenar ? (inlineValues[row.id]?.nilai_asli ?? row.nilai_asli) : row.nilai_asli);
         
         const akhir = (harian * 0.4) + (tugas * 0.2) + (ujian * 0.4);
-        const nilai_katrol = Math.round(akhir);
+        const nilai_katrol = Number.isFinite(akhir) ? Math.round(akhir) : 0;
         
         const updateData: any = {
           nilai_harian: harian,
@@ -271,7 +295,7 @@ export function GenericView({ menu }: { menu: string }) {
           nama_user: user.nama || user.username,
           role: user.role,
           aktivitas: `Memproses massal katrol/nilai akhir untuk ${filteredData.length} siswa`
-        });
+        }).catch(() => {});
       }
       toast('Berhasil memproses semua nilai akhir', 'success');
     } catch (err: any) {
@@ -411,14 +435,15 @@ export function GenericView({ menu }: { menu: string }) {
   };
 
   const setActiveBobot = (num: number, val: string) => {
+    const parsed = Number(val);
     if (hasPerClassKunciMode(kunciModalUjian)) {
       if (!selectedKelasId) return;
       setTempBobotKelas(prev => {
         const classBobot = { ...(prev[selectedKelasId] || {}) };
-        if (val === '') {
+        if (val === '' || !Number.isFinite(parsed) || parsed <= 0) {
           delete classBobot[num];
         } else {
-          classBobot[num] = Number(val);
+          classBobot[num] = parsed;
         }
         return {
           ...prev,
@@ -428,10 +453,10 @@ export function GenericView({ menu }: { menu: string }) {
     } else {
       setTempBobot(prev => {
         const updated = { ...prev };
-        if (val === '') {
+        if (val === '' || !Number.isFinite(parsed) || parsed <= 0) {
           delete updated[num];
         } else {
-          updated[num] = Number(val);
+          updated[num] = parsed;
         }
         return updated;
       });
@@ -502,39 +527,39 @@ export function GenericView({ menu }: { menu: string }) {
            id_kelas: deleteTarget.id_kelas || matchedStudent?.id_kelas || ''
          });
          if (!res.success) throw new Error(res.message);
-         if (user) {
-           const ujianTitle = ujianList.find(u => normalizeId(u.id) === normalizeId(deleteTarget.id_ujian))?.judul || deleteTarget.id_ujian;
-           api.call('add_activity_log', {
-             id_user: user.id || user.username,
-             nama_user: user.nama || user.username,
-             role: user.role,
-             aktivitas: `Menyelesaikan paksa ujian "${ujianTitle}" peserta ${matchedStudent?.nama || deleteTarget.id_siswa} (Dipaksa Selesai)`
-           });
-         }
-          api.invalidateCache('progres');
-          api.invalidateCache('nilai');
-          await refreshMonitorMeta();
-          if (!realTimeRefresh) {
-            const fresh = await api.call('get_progres', {});
-            setData(fresh.data || []);
-          }
-          toast('Ujian peserta berhasil dipaksa selesai. Jawaban tersimpan telah dikirim ke Nilai Akhir.', 'success');
-       } else if (deleteTarget.type === 'buka_akses') {
-          const matchedStudent = findStudentByAnyId(siswaList, deleteTarget.id_siswa);
-          const res = await api.call('buka_akses_ujian', {
-            id_ujian: deleteTarget.id_ujian,
-            id_siswa: deleteTarget.id_siswa
-          });
-          if (!res.success) throw new Error(res.message);
-          if (user) {
-            const ujianTitle = ujianList.find(u => normalizeId(u.id) === normalizeId(deleteTarget.id_ujian))?.judul || deleteTarget.id_ujian;
-            api.call('add_activity_log', {
-              id_user: user.id || user.username,
-              nama_user: user.nama || user.username,
-              role: user.role,
-              aktivitas: `Membuka kembali akses ujian "${ujianTitle}" peserta ${matchedStudent?.nama || deleteTarget.id_siswa} (seluruh jawaban tersimpan tetap dipertahankan)`
+           if (user) {
+             const ujianTitle = ujianList.find(u => normalizeId(u.id) === normalizeId(deleteTarget.id_ujian))?.judul || deleteTarget.id_ujian;
+             api.call('add_activity_log', {
+               id_user: user.id || user.username,
+               nama_user: user.nama || user.username,
+               role: user.role,
+               aktivitas: `Menyelesaikan paksa ujian "${ujianTitle}" peserta ${matchedStudent?.nama || deleteTarget.id_siswa} (Dipaksa Selesai)`
+             }).catch(() => {});
+           }
+            api.invalidateCache('progres');
+            api.invalidateCache('nilai');
+            await refreshMonitorMeta();
+            if (!realTimeRefresh) {
+              const fresh = await api.call('get_progres', {});
+              setData(fresh.data || []);
+            }
+            toast('Ujian peserta berhasil dipaksa selesai. Jawaban tersimpan telah dikirim ke Nilai Akhir.', 'success');
+         } else if (deleteTarget.type === 'buka_akses') {
+            const matchedStudent = findStudentByAnyId(siswaList, deleteTarget.id_siswa);
+            const res = await api.call('buka_akses_ujian', {
+              id_ujian: deleteTarget.id_ujian,
+              id_siswa: deleteTarget.id_siswa
             });
-          }
+            if (!res.success) throw new Error(res.message);
+            if (user) {
+              const ujianTitle = ujianList.find(u => normalizeId(u.id) === normalizeId(deleteTarget.id_ujian))?.judul || deleteTarget.id_ujian;
+              api.call('add_activity_log', {
+                id_user: user.id || user.username,
+                nama_user: user.nama || user.username,
+                role: user.role,
+                aktivitas: `Membuka kembali akses ujian "${ujianTitle}" peserta ${matchedStudent?.nama || deleteTarget.id_siswa} (seluruh jawaban tersimpan tetap dipertahankan)`
+              }).catch(() => {});
+            }
           api.invalidateCache('progres');
           api.invalidateCache('nilai');
           await refreshMonitorMeta();
@@ -583,7 +608,7 @@ export function GenericView({ menu }: { menu: string }) {
     } else if (menu === 'data_siswa') {
       csvContent = "nama,username,password,nis,id_kelas\nSiswa Ahmad,ahmad,123456,1001,X MIPA 1";
     }
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -591,78 +616,88 @@ export function GenericView({ menu }: { menu: string }) {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleUploadClick = () => {
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
     fileInput.accept = '.csv,.xlsx,.xls';
-    fileInput.onchange = async (e: any) => {
-      const file = e.target.files[0];
-      if (file) {
-        toast(`Mengimpor data dari ${file.name}...`, 'success');
-        try {
-            const reader = new FileReader();
-            reader.onload = async (evt) => {
-              const arrayBuffer = evt.target?.result as ArrayBuffer;
-              const dataBuffer = new Uint8Array(arrayBuffer);
-              const wb = XLSX.read(dataBuffer, { type: 'array' });
-              const wsname = wb.SheetNames[0];
-              const ws = wb.Sheets[wsname];
-              const jsonData = XLSX.utils.sheet_to_json(ws);
-            
+    fileInput.onchange = (e: any) => {
+      const file = e.target?.files?.[0];
+      if (!file) return;
+      toast(`Mengimpor data dari ${file.name}...`, 'success');
+      try {
+        const reader = new FileReader();
+        reader.onerror = () => {
+          toast('Gagal membaca file yang dipilih.', 'error');
+        };
+        reader.onload = async (evt) => {
+          try {
+            const arrayBuffer = evt.target?.result as ArrayBuffer;
+            if (!arrayBuffer) throw new Error('File kosong atau tidak terbaca');
+            const dataBuffer = new Uint8Array(arrayBuffer);
+            const wb = XLSX.read(dataBuffer, { type: 'array' });
+            const wsname = wb.SheetNames[0];
+            if (!wsname || !wb.Sheets[wsname]) {
+              throw new Error('Sheet tidak ditemukan di dalam file');
+            }
+            const ws = wb.Sheets[wsname];
+            const jsonData = XLSX.utils.sheet_to_json(ws);
+
             let count = 0;
             const colName = getColName();
-            
+
             for (const rawRow of jsonData as any[]) {
-               // Normalize keys
-               const row: any = {};
-               for (const key in rawRow) {
-                 row[key.trim().toLowerCase()] = rawRow[key];
-               }
-               
-               const id = Math.random().toString(36).substr(2, 9);
-               const toSave: any = { id };
-               
-               if (menu === 'data_guru') {
-                 toSave.nama = String(row.nama ?? '').trim();
-                 toSave.username = String(row.username ?? '').trim();
-                 toSave.password = String(row.password ?? '123456').trim();
-                 toSave.nip = String(row.nip ?? '').trim();
-                 
-                 const mengajarStr = String(row.mengajar ?? '').trim();
-                 const mengajarArr: any[] = [];
-                 if (mengajarStr && mengajarStr !== '') {
-                    const pairs = mengajarStr.split(';');
-                    for (const p of pairs) {
-                       const parts = p.split(':');
-                       if (parts.length >= 2) {
-                          mengajarArr.push({ id_mapel: parts[0].trim(), id_kelas: parts[1].trim() });
-                       }
+              const row: any = {};
+              for (const key in rawRow) {
+                row[key.trim().toLowerCase()] = rawRow[key];
+              }
+
+              const id = Math.random().toString(36).substr(2, 9);
+              const toSave: any = { id };
+
+              if (menu === 'data_guru') {
+                toSave.nama = String(row.nama ?? '').trim();
+                toSave.username = String(row.username ?? '').trim();
+                toSave.password = String(row.password ?? '123456').trim();
+                toSave.nip = String(row.nip ?? '').trim();
+
+                const mengajarStr = String(row.mengajar ?? '').trim();
+                const mengajarArr: any[] = [];
+                if (mengajarStr && mengajarStr !== '') {
+                  const pairs = mengajarStr.split(';');
+                  for (const p of pairs) {
+                    const parts = p.split(':');
+                    if (parts.length >= 2) {
+                      mengajarArr.push({ id_mapel: parts[0].trim(), id_kelas: parts[1].trim() });
                     }
-                 }
-                 toSave.mengajar = mengajarArr;
-               } else if (menu === 'data_siswa') {
-                 toSave.nama = String(row.nama ?? '').trim();
-                 toSave.username = String(row.username ?? '').trim();
-                 toSave.password = String(row.password ?? '123456').trim();
-                 toSave.nis = String(row.nis ?? '').trim();
-                 toSave.id_kelas = String(row.id_kelas ?? row['id kelas'] ?? row.kelas ?? '').trim();
-               }
-               
-               if (toSave.nama && toSave.username) {
-                  await setDoc(doc(db, colName, id), toSave);
-                  count++;
-               }
+                  }
+                }
+                toSave.mengajar = mengajarArr;
+              } else if (menu === 'data_siswa') {
+                toSave.nama = String(row.nama ?? '').trim();
+                toSave.username = String(row.username ?? '').trim();
+                toSave.password = String(row.password ?? '123456').trim();
+                toSave.nis = String(row.nis ?? '').trim();
+                toSave.id_kelas = String(row.id_kelas ?? row['id kelas'] ?? row.kelas ?? '').trim();
+              }
+
+              if (toSave.nama && toSave.username) {
+                await setDoc(doc(db, colName, id), toSave);
+                count++;
+              }
             }
-            
+
             api.invalidateCache(colName);
             toast(`Berhasil mengimpor ${count} data ${title}.`, 'success');
-          };
-          reader.readAsArrayBuffer(file);
-        } catch (err: any) {
-          toast('Gagal mengimpor file: ' + err.message, 'error');
-        }
+          } catch (err: any) {
+            toast('Gagal mengimpor file: ' + (err?.message || 'Format file tidak valid'), 'error');
+          }
+        };
+        reader.readAsArrayBuffer(file);
+      } catch (err: any) {
+        toast('Gagal mengimpor file: ' + (err?.message || 'Error'), 'error');
       }
     };
     fileInput.click();
@@ -672,8 +707,10 @@ export function GenericView({ menu }: { menu: string }) {
     ? buildMonitorRows({ progresList: data, nilaiList: monitorNilaiList, ujianList })
     : data;
 
+  const isTeacherUser = user?.role === 'Pengawas' || user?.role === 'Guru';
+
   const teacherAllowedKelas =
-    user?.role === 'Pengawas' && user.mengajar && Array.isArray(user.mengajar)
+    isTeacherUser && user.mengajar && Array.isArray(user.mengajar)
       ? (() => {
           const list = user.mengajar.map((m: any) => normalizeId(m.id_kelas));
           return list.includes('ALL') ? null : list;
@@ -681,7 +718,7 @@ export function GenericView({ menu }: { menu: string }) {
       : null;
 
   const teacherAllowedMapel =
-    user?.role === 'Pengawas' && user.mengajar && Array.isArray(user.mengajar)
+    isTeacherUser && user.mengajar && Array.isArray(user.mengajar)
       ? (() => {
           const list = user.mengajar.map((m: any) => normalizeId(m.id_mapel));
           return list.includes('ALL') ? null : list;
@@ -731,7 +768,7 @@ export function GenericView({ menu }: { menu: string }) {
     }
 
     if (menu === 'log_aktivitas') {
-      if (logNamaFilter && typeof row.nama_user === 'string' && !row.nama_user.toLowerCase().includes(logNamaFilter.toLowerCase())) {
+      if (logNamaFilter && !String(row.nama_user || '').toLowerCase().includes(logNamaFilter.toLowerCase())) {
         return false;
       }
       if (logDateStart || logDateEnd) {
@@ -833,7 +870,7 @@ export function GenericView({ menu }: { menu: string }) {
     if (key === 'id_siswa') return findStudentByAnyId(siswaList, row[key])?.nama || String(row[key] ?? '-');
     if (key === 'id_ujian') return ujianList.find(u => normalizeId(u.id) === normalizeId(row[key]))?.judul || String(row[key] ?? '-');
     if (key === 'id_kelas') return formatExamClassNames(row[key], kelasList);
-    if (key === 'id_mapel') return row[key] === 'ALL' ? 'Semua Mapel' : (mapelList.find(m => m.id === row[key])?.nama || String(row[key] ?? '-'));
+    if (key === 'id_mapel') return normalizeId(row[key]) === 'ALL' ? 'Semua Mapel' : (mapelList.find(m => normalizeId(m.id) === normalizeId(row[key]))?.nama || String(row[key] ?? '-'));
     return String(row[key] ?? '-');
   };
 
@@ -864,8 +901,8 @@ export function GenericView({ menu }: { menu: string }) {
       return (
         <div className="flex flex-col gap-1.5 my-0.5">
           {Array.isArray(row[c]) && row[c].length > 0 ? row[c].map((m: any, idx: number) => {
-            const kelasName = m.id_kelas === 'ALL' ? 'Semua Kelas' : (kelasList.find(k => k.id === m.id_kelas)?.nama || m.id_kelas);
-            const mapelName = m.id_mapel === 'ALL' ? 'Semua Mapel' : (mapelList.find(mpl => mpl.id === m.id_mapel)?.nama || m.id_mapel);
+            const kelasName = normalizeId(m.id_kelas) === 'ALL' ? 'Semua Kelas' : (kelasList.find(k => normalizeId(k.id) === normalizeId(m.id_kelas))?.nama || m.id_kelas);
+            const mapelName = normalizeId(m.id_mapel) === 'ALL' ? 'Semua Mapel' : (mapelList.find(mpl => normalizeId(mpl.id) === normalizeId(m.id_mapel))?.nama || m.id_mapel);
             return (
               <div key={idx} className={`bg-slate-100 text-slate-600 px-2.5 py-1 rounded-lg text-[11px] uppercase font-semibold tracking-wider flex items-center justify-between gap-2 ${isMobile ? 'w-full' : 'min-w-[max-content]'}`}>
                 <span className="truncate max-w-[120px] text-violet-600 font-bold" title={kelasName}>{kelasName}</span>
@@ -930,7 +967,7 @@ export function GenericView({ menu }: { menu: string }) {
                     nama_user: user.nama || user.username,
                     role: user.role,
                     aktivitas: `Mengubah status ujian ${row.judul || row.id} menjadi ${newStatus}`
-                  });
+                  }).catch(() => {});
                 }
                 toast(`Status diubah menjadi ${newStatus}`, 'success');
               } catch (err: any) {
@@ -985,7 +1022,7 @@ export function GenericView({ menu }: { menu: string }) {
     if (c === 'id_mapel') {
       return (
         <span className={`${isMobile ? 'break-words' : 'truncate max-w-[200px] inline-block align-bottom'} font-medium text-slate-700`}>
-          {row[c] === 'ALL' ? 'Semua Mapel' : (mapelList.find(m => m.id === row[c])?.nama || row[c])}
+          {normalizeId(row[c]) === 'ALL' ? 'Semua Mapel' : (mapelList.find(m => normalizeId(m.id) === normalizeId(row[c]))?.nama || row[c])}
         </span>
       );
     }
@@ -1008,7 +1045,7 @@ export function GenericView({ menu }: { menu: string }) {
 
     if (c === 'nilai_asli') {
       if (settings?.tampilkan_jawaban_benar === true && (user?.role === 'Guru' || user?.role === 'Pengawas' || user?.role === 'Admin')) {
-        const ujk = ujianList.find(u => u.id === row.id_ujian);
+        const ujk = ujianList.find(u => normalizeId(u.id) === normalizeId(row.id_ujian));
         const totalPG = ujk ? Number(ujk.jml_soal) || 0 : 0;
         let displayBenar = row.benar_pg;
         if (displayBenar === undefined || displayBenar === null) {
@@ -1047,7 +1084,7 @@ export function GenericView({ menu }: { menu: string }) {
         );
       }
 
-      const ujk = ujianList.find(u => u.id === row.id_ujian);
+      const ujk = ujianList.find(u => normalizeId(u.id) === normalizeId(row.id_ujian));
       const hasScore = row[c] !== undefined && row[c] !== null && row[c] !== '';
       const hasKkm = ujk && ujk.nilai_kkm !== undefined && ujk.nilai_kkm !== null && ujk.nilai_kkm !== '';
       const isPass = hasKkm && Number(row[c]) >= Number(ujk.nilai_kkm);
@@ -1066,7 +1103,7 @@ export function GenericView({ menu }: { menu: string }) {
     }
 
     if (c === 'nilai_katrol') {
-      const ujk = ujianList.find(u => u.id === row.id_ujian);
+      const ujk = ujianList.find(u => normalizeId(u.id) === normalizeId(row.id_ujian));
       const hasScore = row[c] !== undefined && row[c] !== null && row[c] !== '';
       const hasKkm = ujk && ujk.nilai_kkm !== undefined && ujk.nilai_kkm !== null && ujk.nilai_kkm !== '';
       const isPass = hasKkm && Number(row[c]) >= Number(ujk.nilai_kkm);
@@ -1415,7 +1452,7 @@ export function GenericView({ menu }: { menu: string }) {
                   </button>
                 )}
 
-                {(menu === 'data_cp' || (menu === 'input_cp' && user?.role !== 'Pengawas') || ['rekap', 'katrol', 'monitor', 'ujian', 'koreksi'].includes(menu)) && (
+                {(menu === 'data_cp' || (menu === 'input_cp' && user?.role !== 'Pengawas' && user?.role !== 'Guru') || ['rekap', 'katrol', 'monitor', 'ujian', 'koreksi'].includes(menu)) && (
                   <select
                     aria-label="Filter Mata Pelajaran"
                     value={filterMapel}
@@ -1437,7 +1474,7 @@ export function GenericView({ menu }: { menu: string }) {
                   {kelasList.map(k => <option key={k.id} value={k.id}>{k.nama || k.id}</option>)}
                 </select>
 
-                {(menu === 'data_cp' || (menu === 'input_cp' && user?.role !== 'Pengawas') || menu === 'rekap' || menu === 'katrol') && (
+                {(menu === 'data_cp' || (menu === 'input_cp' && user?.role !== 'Pengawas' && user?.role !== 'Guru') || menu === 'rekap' || menu === 'katrol') && (
                   <button
                     type="button"
                     onClick={handleExportData}

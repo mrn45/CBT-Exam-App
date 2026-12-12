@@ -24,19 +24,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    let cancelled = false;
     let unsub: (() => void) | null = null;
     api
       .subscribe('get_settings', {}, (liveSettings) => {
-        if (liveSettings) setSettings(liveSettings);
+        if (!cancelled && liveSettings) setSettings(liveSettings);
       })
       .then((u) => {
+        if (cancelled) {
+          if (typeof u === 'function') u();
+          return;
+        }
         if (typeof u === 'function') unsub = u;
       })
       .catch(() => {
-        refreshSettings();
+        if (!cancelled) {
+          refreshSettings().catch(() => {});
+        }
       });
 
     return () => {
+      cancelled = true;
       if (typeof unsub === 'function') unsub();
     };
   }, []);

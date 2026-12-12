@@ -24,21 +24,23 @@ export default function KatrolNilaiAsli() {
   const [targetMinInput, setTargetMinInput] = useState<string>('75');
   const [targetMaxInput, setTargetMaxInput] = useState<string>('95');
 
+  const isTeacherRole = user?.role === 'Pengawas' || user?.role === 'Guru';
+
   const teacherAllowedMapel = useMemo(() => {
-    if (user?.role === 'Pengawas' && user?.mengajar && Array.isArray(user.mengajar)) {
+    if (isTeacherRole && user?.mengajar && Array.isArray(user.mengajar)) {
       const list = user.mengajar.map((m: any) => normalizeId(m.id_mapel));
       return list.includes('ALL') ? null : list;
     }
     return null;
-  }, [user]);
+  }, [isTeacherRole, user]);
 
   const teacherAllowedKelas = useMemo(() => {
-    if (user?.role === 'Pengawas' && user?.mengajar && Array.isArray(user.mengajar)) {
+    if (isTeacherRole && user?.mengajar && Array.isArray(user.mengajar)) {
       const list = user.mengajar.map((m: any) => normalizeId(m.id_kelas));
       return list.includes('ALL') ? null : list;
     }
     return null;
-  }, [user]);
+  }, [isTeacherRole, user]);
 
   useEffect(() => {
     let active = true;
@@ -73,9 +75,16 @@ export default function KatrolNilaiAsli() {
       return;
     }
     const nQ = query(collection(db, 'nilai'), where('id_ujian', '==', selectedUjian), limit(1500));
-    const unsubN = onSnapshot(nQ, (snap) => {
-      setNilaiList(snap.docs.map((d) => ({ ...d.data(), id: d.id })));
-    });
+    const unsubN = onSnapshot(
+      nQ,
+      (snap) => {
+        setNilaiList(snap.docs.map((d) => ({ ...d.data(), id: d.id })));
+      },
+      (err) => {
+        console.warn('Snapshot error (katrol nilai):', err);
+        toast('Gagal memuat data nilai secara real-time', 'error');
+      }
+    );
     return () => unsubN();
   }, [selectedUjian]);
 
@@ -136,8 +145,8 @@ export default function KatrolNilaiAsli() {
       kelasId: selectedKelas
     });
     return [...filtered].sort((a, b) => {
-      const nameA = findStudentByAnyId(siswaList, a.id_siswa)?.nama || String(a.id_siswa || '');
-      const nameB = findStudentByAnyId(siswaList, b.id_siswa)?.nama || String(b.id_siswa || '');
+      const nameA = String(findStudentByAnyId(siswaList, a.id_siswa)?.nama || a.id_siswa || '');
+      const nameB = String(findStudentByAnyId(siswaList, b.id_siswa)?.nama || b.id_siswa || '');
       return nameA.localeCompare(nameB, 'id');
     });
   }, [scopedNilaiList, siswaList, selectedKelas]);

@@ -551,7 +551,9 @@ class FirestoreAPI {
     }
 
     // fallback
-    this.call(action, payload).then((r) => cb(r.data));
+    this.call(action, payload)
+      .then((r) => cb(r.data))
+      .catch(() => {});
     return () => {};
   }
 
@@ -613,15 +615,20 @@ class FirestoreAPI {
           });
           return { success: true, message: 'Admin dan database berhasil diprovisikan' };
 
-        case 'add_activity_log':
+        case 'add_activity_log': {
+          const safeIdUser = String(payload.id_user || payload.username || 'system').trim().slice(0, 120) || 'system';
+          const safeNamaUser = String(payload.nama_user || payload.username || 'Pengguna').trim().slice(0, 200) || 'Pengguna';
+          const safeRole = String(payload.role || 'System').trim().slice(0, 40) || 'System';
+          const safeAktivitas = String(payload.aktivitas || '-').trim().slice(0, 2000) || '-';
           await setDoc(doc(collection(db, 'log_aktivitas')), {
-            id_user: payload.id_user,
-            nama_user: payload.nama_user,
-            role: payload.role,
-            aktivitas: payload.aktivitas,
+            id_user: safeIdUser,
+            nama_user: safeNamaUser,
+            role: safeRole,
+            aktivitas: safeAktivitas,
             timestamp: Date.now(),
           });
           return { success: true };
+        }
 
         case 'get_admins': {
           const adminSnap = await getDocs(query(collection(db, 'users'), where('role', '==', 'Admin'), limit(100)));
@@ -663,8 +670,11 @@ class FirestoreAPI {
         case 'login': {
           const usernameStr = String(payload.username || '').trim();
           const passwordStr = String(payload.password || '').trim();
+          if (!usernameStr || !passwordStr) {
+            return { success: false, message: 'Username dan password wajib diisi!' };
+          }
           const usernameNum = Number(usernameStr);
-          const usernamesToTry = isNaN(usernameNum) ? [usernameStr] : [usernameStr, usernameNum];
+          const usernamesToTry = !Number.isFinite(usernameNum) ? [usernameStr] : [usernameStr, usernameNum];
 
           const finalizeStudentLogin = async (studentUser: any) => {
             const freshSettings = await this.fetchFreshGlobalSettings();
@@ -971,10 +981,12 @@ class FirestoreAPI {
         case 'update_terjawab': {
           const uId = normalizeId(payload.id_ujian);
           const sId = normalizeId(payload.id_siswa);
+          if (!uId || !sId) return { success: false, message: 'ID ujian/siswa tidak valid' };
+          const terjawabNum = Math.max(0, Number(payload.terjawab) || 0);
           const canonicalId = makeProgresDocId(uId, sId);
           if (this.knownProgresDocs.has(canonicalId)) {
             await updateDoc(doc(db, 'progres', canonicalId), {
-              terjawab: payload.terjawab,
+              terjawab: terjawabNum,
               updatedAt: Date.now(),
             });
             return { success: true };
@@ -982,7 +994,7 @@ class FirestoreAPI {
           const progs = await this.findProgresDocs(uId, sId);
           if (progs.length > 0) {
             await updateDoc(doc(db, 'progres', progs[0].id), {
-              terjawab: payload.terjawab,
+              terjawab: terjawabNum,
               updatedAt: Date.now(),
             });
           }
@@ -1221,8 +1233,13 @@ class FirestoreAPI {
           // Fast path: 0-read direct update when canonical progress doc is already confirmed
           if (this.knownProgresDocs.has(canonicalId)) {
             const updates: Record<string, any> = { updatedAt: Date.now() };
-            if (payload.terjawab !== undefined) updates.terjawab = payload.terjawab;
-            if (payload.jawaban !== undefined) updates.jawaban_sementara = payload.jawaban;
+            if (payload.terjawab !== undefined) {
+              const t = Number(payload.terjawab);
+              updates.terjawab = Number.isFinite(t) && t >= 0 ? t : 0;
+            }
+            if (payload.jawaban !== undefined && payload.jawaban !== null && typeof payload.jawaban === 'object') {
+              updates.jawaban_sementara = payload.jawaban;
+            }
             try {
               await updateDoc(doc(db, 'progres', canonicalId), updates);
               this.lastSyncSignatures.set(canonicalId, sig);
@@ -1241,10 +1258,21 @@ class FirestoreAPI {
             }
             const progDoc = progs[0];
             const updates: any = { updatedAt: Date.now() };
-            if (payload.terjawab !== undefined) updates.terjawab = payload.terjawab;
-            if (payload.jawaban !== undefined) updates.jawaban_sementara = payload.jawaban;
-            if (!progDoc.data.total_soal && payload.total_soal) updates.total_soal = Number(payload.total_soal);
-            if (!progDoc.data.started_at && payload.started_at) updates.started_at = Number(payload.started_at);
+            if (payload.terjawab !== undefined) {
+              const t = Number(payload.terjawab);
+              updates.terjawab = Number.isFinite(t) && t >= 0 ? t : 0;
+            }
+            if (payload.jawaban !== undefined && payload.jawaban !== null && typeof payload.jawaban === 'object') {
+              updates.jawaban_sementara = payload.jawaban;
+            }
+            const parsedTotal = Number(payload.total_soal);
+            if (!progDoc.data.total_soal && Number.isFinite(parsedTotal) && parsedTotal > 0) {
+              updates.total_soal = parsedTotal;
+            }
+            const parsedStarted = Number(payload.started_at);
+            if (!progDoc.data.started_at && Number.isFinite(parsedStarted) && parsedStarted > 0) {
+              updates.started_at = parsedStarted;
+            }
             await updateDoc(doc(db, 'progres', progDoc.id), updates);
             this.lastSyncSignatures.set(canonicalId, sig);
           } else {
@@ -1420,19 +1448,20 @@ class FirestoreAPI {
             jmlSoal: jml_soal_pg,
           });
 
+          const essayCount = Number(payload.jml_essay ?? (ujianDoc.exists() ? ujianDoc.data()?.jml_essay : 0)) || 0;
           await setDoc(doc(collection(db, 'nilai')), {
             id_ujian: uId,
             id_siswa: sId,
-            nilai_pg: score,
-            nilai_asli: score,
-            benar_pg: bn,
+            nilai_pg: Number.isFinite(score) ? score : 0,
+            nilai_asli: Number.isFinite(score) ? score : 0,
+            benar_pg: Number.isFinite(bn) ? bn : 0,
             nilai_katrol: 0,
             status: finalStatus,
             terindikasi_curang: isCheating,
             pelanggaran: pelanggaranCount,
             alasan_pelanggaran: alasanPelanggaran,
-            jawaban_essay: JSON.stringify(payload.jawaban),
-            status_koreksi: payload.jml_essay > 0 ? 'Belum Dikoreksi' : 'Tidak Ada Essay',
+            jawaban_essay: JSON.stringify(payload.jawaban || {}),
+            status_koreksi: essayCount > 0 ? 'Belum Dikoreksi' : 'Tidak Ada Essay',
             createdAt: Date.now(),
           });
 

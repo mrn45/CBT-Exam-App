@@ -135,10 +135,7 @@ export function KartuUjianView() {
 
   useEffect(() => {
     let isMounted = true;
-    let unsubSiswa: (() => void) | null = null;
-    let unsubKelas: (() => void) | null = null;
-
-    const loadAll = async () => {
+    const loadKartuSettings = async () => {
       setLoading(true);
       try {
         const res = await api.call('get_kartu_settings');
@@ -153,27 +150,49 @@ export function KartuUjianView() {
         if (isMounted) setLoading(false);
       }
     };
+    loadKartuSettings();
+    return () => {
+      isMounted = false;
+    };
+  }, [globalSettings]);
 
-    loadAll();
+  useEffect(() => {
+    let isMounted = true;
+    let unsubSiswa: (() => void) | null = null;
+    let unsubKelas: (() => void) | null = null;
 
-    api.subscribe('get_siswa', {}, (rows: KartuStudentRecord[]) => {
-      if (isMounted) setSiswaList(rows || []);
-    }).then(u => {
-      unsubSiswa = typeof u === 'function' ? u : null;
-    });
+    api
+      .subscribe('get_siswa', {}, (rows: KartuStudentRecord[]) => {
+        if (isMounted) setSiswaList(rows || []);
+      })
+      .then((u) => {
+        if (!isMounted) {
+          if (typeof u === 'function') u();
+          return;
+        }
+        unsubSiswa = typeof u === 'function' ? u : null;
+      })
+      .catch(() => {});
 
-    api.subscribe('get_kelas', {}, (rows: { id: string; nama?: string }[]) => {
-      if (isMounted) setKelasList(rows || []);
-    }).then(u => {
-      unsubKelas = typeof u === 'function' ? u : null;
-    });
+    api
+      .subscribe('get_kelas', {}, (rows: { id: string; nama?: string }[]) => {
+        if (isMounted) setKelasList(rows || []);
+      })
+      .then((u) => {
+        if (!isMounted) {
+          if (typeof u === 'function') u();
+          return;
+        }
+        unsubKelas = typeof u === 'function' ? u : null;
+      })
+      .catch(() => {});
 
     return () => {
       isMounted = false;
       if (unsubSiswa) unsubSiswa();
       if (unsubKelas) unsubKelas();
     };
-  }, [globalSettings]);
+  }, []);
 
   const kelasMap = useMemo(() => {
     const m = new Map<string, string>();

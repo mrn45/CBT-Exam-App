@@ -127,31 +127,60 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
       }
 
       // Force number definitions for numeric schema fields
-      const numericFields = ['durasi_menit', 'min_kumpul', 'jml_soal', 'jml_essay', 'jml_opsi', 'nilai_kkm'];
+      const numericFields = [
+        'durasi_menit',
+        'durasi',
+        'min_kumpul',
+        'jml_soal',
+        'jml_essay',
+        'jml_opsi',
+        'nilai_kkm',
+        'nilai_asli',
+        'nilai_pg',
+        'nilai_katrol',
+        'nilai_harian',
+        'nilai_tugas',
+        'benar_pg'
+      ];
       numericFields.forEach(f => {
         if (payload[f] !== undefined) {
-           payload[f] = payload[f] === '' ? 0 : Number(payload[f]);
+          const parsed = payload[f] === '' || payload[f] === null ? 0 : Number(payload[f]);
+          payload[f] = Number.isFinite(parsed) ? parsed : 0;
         }
       });
+      if (colName === 'ujian' && payload.durasi_menit !== undefined) {
+        payload.durasi = payload.durasi_menit;
+      }
 
       if (initialData?.id) {
         // Update
         const ref = doc(db, colName, initialData.id);
-        const toSave = { ...payload };
+        const toSave: Record<string, any> = {};
+        Object.entries(payload).forEach(([k, v]) => {
+          if (v !== undefined) toSave[k] = v;
+        });
         if (colName === 'nilai' && toSave.status_koreksi === 'Sudah Dikoreksi') {
-           let totalEssayNum = 0;
-           let essayCount = 0;
-           for (const k in toSave) {
-              if (k.startsWith('nilai_essay_')) {
-                 totalEssayNum += Number(toSave[k]) || 0;
-                 essayCount++;
-              }
-           }
-           if (essayCount > 0) {
-              const basePg = toSave.nilai_pg !== undefined ? toSave.nilai_pg : (initialData.nilai_pg !== undefined ? initialData.nilai_pg : initialData.nilai_asli);
-              toSave.nilai_pg = basePg;
-              toSave.nilai_asli = basePg + totalEssayNum;
-           }
+          let totalEssayNum = 0;
+          let essayCount = 0;
+          for (const k in toSave) {
+            if (k.startsWith('nilai_essay_')) {
+              const parsedEssay = Number(toSave[k]);
+              const safeEssay = Number.isFinite(parsedEssay) ? parsedEssay : 0;
+              toSave[k] = safeEssay;
+              totalEssayNum += safeEssay;
+              essayCount++;
+            }
+          }
+          if (essayCount > 0) {
+            const rawBasePg =
+              toSave.nilai_pg !== undefined
+                ? toSave.nilai_pg
+                : (initialData.nilai_pg !== undefined ? initialData.nilai_pg : initialData.nilai_asli);
+            const parsedPg = Number(rawBasePg);
+            const safeBasePg = Number.isFinite(parsedPg) ? parsedPg : 0;
+            toSave.nilai_pg = safeBasePg;
+            toSave.nilai_asli = safeBasePg + totalEssayNum;
+          }
         }
 
         if (colName === 'guru') {
@@ -161,12 +190,12 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
         await updateDoc(ref, toSave);
         if (colName === 'nilai' && toSave.status_koreksi === 'Sudah Dikoreksi') {
           if (user?.role === 'Guru' || user?.role === 'Pengawas') {
-             api.call('add_activity_log', {
-                id_user: user.id || user.username,
-                nama_user: user.nama || user.username,
-                role: user.role,
-                aktivitas: `Mengoreksi nilai essay ujian untuk siswa ID: ${toSave.id_siswa || initialData.id_siswa}`
-             });
+            api.call('add_activity_log', {
+              id_user: user.id || user.username,
+              nama_user: user.nama || user.username,
+              role: user.role,
+              aktivitas: `Mengoreksi nilai essay ujian untuk siswa ID: ${toSave.id_siswa || initialData.id_siswa}`
+            }).catch(() => {});
           }
           toast('Nilai koreksi essay berhasil disimpan', 'success');
         } else {
@@ -175,23 +204,26 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
       } else {
         // Create
         if (colName === 'capaian_pembelajaran') {
-           // Bulk create CPs
-           const isGuruRole = user?.role === 'Pengawas' || user?.role === 'Guru';
-           for (const cp of cpList) {
-             const id = Math.random().toString(36).substr(2, 9);
-             const ref = doc(db, colName, id);
-             await setDoc(ref, {
-                id_mapel: payload.id_mapel,
-                id_kelas: payload.id_kelas,
-                capaian_pembelajaran: cp.capaian_pembelajaran,
-                deskripsi: isGuruRole ? '' : (cp.deskripsi || ''),
-                id
-             });
-           }
+          // Bulk create CPs
+          const isGuruRole = user?.role === 'Pengawas' || user?.role === 'Guru';
+          for (const cp of cpList) {
+            const id = Math.random().toString(36).substr(2, 9);
+            const ref = doc(db, colName, id);
+            await setDoc(ref, {
+              id_mapel: payload.id_mapel || '',
+              id_kelas: payload.id_kelas || '',
+              capaian_pembelajaran: cp.capaian_pembelajaran || '',
+              deskripsi: isGuruRole ? '' : (cp.deskripsi || ''),
+              id
+            });
+          }
         } else {
           const newId = formData.id?.trim() || Math.random().toString(36).substr(2, 9);
           const ref = doc(db, colName, newId);
-          const toCreate = { ...payload, id: newId };
+          const toCreate: Record<string, any> = { id: newId };
+          Object.entries(payload).forEach(([k, v]) => {
+            if (v !== undefined) toCreate[k] = v;
+          });
           if (colName === 'guru') {
             toCreate.mengajar = mengajarList.filter(m => m.id_kelas && m.id_mapel);
           }
@@ -529,10 +561,18 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
                 }
 
                 if (c === 'waktu_mulai') {
-                  const formatDateTimeLocal = (dateStr: string) => {
-                    if (!dateStr) return '';
+                  const formatDateTimeLocal = (rawVal: any) => {
+                    if (!rawVal) return '';
+                    if (typeof rawVal?.toDate === 'function') {
+                      const d = rawVal.toDate();
+                      return !Number.isNaN(d.getTime()) ? d.toISOString().substring(0, 16) : '';
+                    }
+                    if (typeof rawVal === 'number') {
+                      const d = new Date(rawVal);
+                      return !Number.isNaN(d.getTime()) ? d.toISOString().substring(0, 16) : '';
+                    }
+                    const dateStr = String(rawVal);
                     if (dateStr.includes('Z')) {
-                      // Attempt to format to local if it has Z, but keeping it simple: just take first 16 chars if it's full ISO
                       return dateStr.substring(0, 16);
                     }
                     return dateStr.length > 16 ? dateStr.substring(0, 16) : dateStr;
@@ -729,9 +769,14 @@ export function GenericModal({ isOpen, onClose, schema, initialData, colName }: 
                                 min="0"
                                 max="100"
                                 required
-                                value={formData[`nilai_${key}`] || ''}
+                                value={formData[`nilai_${key}`] ?? ''}
                                 onChange={e => {
-                                  setFormData({...formData, [`nilai_${key}`]: Number(e.target.value), status_koreksi: 'Sudah Dikoreksi'});
+                                  const rawVal = e.target.value;
+                                  setFormData({
+                                    ...formData,
+                                    [`nilai_${key}`]: rawVal === '' ? '' : Number(rawVal),
+                                    status_koreksi: 'Sudah Dikoreksi'
+                                  });
                                 }}
                                 className="w-full bg-white border border-violet-200 focus:border-violet-500 p-3 rounded-xl text-sm outline-none font-semibold transition-colors"
                               />

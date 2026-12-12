@@ -323,4 +323,40 @@ test('merges multi-exam per-student comprehension using canonical student identi
   assert.equal(rina.perMateri['Hukum Newton'].persentase, 50);
 });
 
+test('handles numeric IDs, numeric NIS, and numeric exam titles safely without throwing', () => {
+  const report = computeComprehensionReport({
+    kelasList: [{ id: 101 as any, nama: 'VII C' }],
+    mapelList: [{ id: 202 as any, nama: 'Matematika' }],
+    siswaList: [
+      { id: 303 as any, nama: 'Siti', nis: 202499 as any, username: 202499 as any, id_kelas: 101 as any }
+    ],
+    ujianList: [
+      {
+        id: 404 as any,
+        judul: 999 as any,
+        id_mapel: 202 as any,
+        id_kelas: 101 as any,
+        jml_soal: 2,
+        kunci_jawaban: { '1': 'A', '2': 'B' }
+      }
+    ],
+    nilaiList: [
+      {
+        id: 'N1',
+        id_ujian: 404 as any,
+        id_siswa: 303 as any,
+        jawaban_essay: JSON.stringify({ Soal1: 'A', Soal2: 'C' })
+      }
+    ],
+    mengajar: [{ id_kelas: 101 as any, id_mapel: 202 as any }],
+    filters: { idKelas: 101 as any, idMapel: 202 as any, idUjian: 404 as any }
+  });
+
+  assert.equal(report.summary.totalSiswaUnik, 1);
+  assert.equal(report.summary.rataRataPemahaman, 50);
+  assert.equal(report.studentStats[0].nis, '202499');
+  assert.equal(report.studentStats[0].namaKelas, 'VII C');
+  assert.equal(report.materiStats[0].materi, '999');
+});
+
 

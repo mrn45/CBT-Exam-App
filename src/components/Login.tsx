@@ -29,7 +29,7 @@ export function Login() {
         nama_user: userData.nama || userData.username,
         role: userData.role,
         aktivitas: 'Login ke dalam sistem'
-      });
+      }).catch(() => {});
       toast(message, 'success');
     },
     [login]
@@ -58,6 +58,8 @@ export function Login() {
       } else {
         toast(res.message || "Login gagal", "error");
       }
+    } catch (err: any) {
+      toast(err?.message || "Gagal menghubungi server. Coba lagi.", "error");
     } finally {
       setLoading(false);
     }
@@ -74,6 +76,8 @@ export function Login() {
       } else {
         toast(res.message || "Token Salah!", "error");
       }
+    } catch (err: any) {
+      toast(err?.message || "Gagal memvalidasi token. Coba lagi.", "error");
     } finally {
       setLoading(false);
     }
