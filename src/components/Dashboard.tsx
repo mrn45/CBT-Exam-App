@@ -34,7 +34,7 @@ function LiveClock() {
 }
 
 export function Dashboard() {
-  const { user, settings, logout } = useApp();
+  const { user, logout } = useApp();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [activeMenu, setActiveMenu] = useState('home');
   const [settingsDefaultTab, setSettingsDefaultTab] = useState<'umum' | 'backup'>('umum');
@@ -85,7 +85,7 @@ export function Dashboard() {
     { id: 'monitor', icon: Radio, label: 'Live Monitor' },
     { id: 'koreksi', icon: PenTool, label: 'Koreksi Essay' },
     { id: 'pemahaman_siswa', icon: BarChart3, label: 'Pemahaman Siswa' },
-    { id: 'katrol_asli', icon: Scale, label: 'Penyesuaian Nilai' },
+    { id: 'katrol_asli', icon: Scale, label: 'Proses Nilai' },
     { id: 'katrol', icon: Scale, label: 'Nilai Akhir' },
   ];
 
@@ -94,10 +94,7 @@ export function Dashboard() {
   ];
 
   const isTeacherRole = user?.role === 'Pengawas' || user?.role === 'Guru';
-  const activeMenus = (user?.role === 'Admin' ? menusAdmin : isTeacherRole ? menusPengawas : menusSiswa).filter(m => {
-    if (m.id === 'katrol_asli' && settings?.fitur_katrol === false) return false;
-    return true;
-  });
+  const activeMenus = user?.role === 'Admin' ? menusAdmin : isTeacherRole ? menusPengawas : menusSiswa;
 
   const mobileBottomNav = user?.role === 'Admin'
     ? [

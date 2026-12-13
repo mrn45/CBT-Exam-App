@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  NilaiRowForKatrol,
   computeBaseNilaiAkhir,
   calculateKatrolSempurnaKelas,
   filterNilaiByClass,
-  validateKatrolRange
+  validateKatrolRange,
+  mergeInlineNilaiRows,
+  buildRawNilaiProsesUpdate,
+  buildKatrolNilaiUpdate
 } from './katrolNilai';
 
 test('computeBaseNilaiAkhir requires both nilai_harian and nilai_tugas and computes 40/20/40', () => {
@@ -86,4 +90,78 @@ test('filterNilaiByClass strictly scopes scores to one class', () => {
   const k7 = filterNilaiByClass({ nilaiList, siswaList, kelasId: '1111' });
   assert.equal(k7.length, 1);
   assert.equal(k7[0].id_siswa, 's1');
+});
+
+test('mergeInlineNilaiRows overlays unsaved drafts for live preview without mutating untouched rows', () => {
+  const rows: NilaiRowForKatrol[] = [
+    { id: 'n1', id_siswa: 's1', nilai_asli: 60 },
+    { id: 'n2', id_siswa: 's2', nilai_asli: 80, nilai_harian: 70, nilai_tugas: 75 }
+  ];
+  const merged = mergeInlineNilaiRows(rows, {
+    n1: { nilai_harian: '80', nilai_tugas: '90' },
+    n2: { nilai_tugas: '' }
+  });
+  assert.equal(merged[0].nilai_harian, '80');
+  assert.equal(merged[0].nilai_tugas, '90');
+  assert.equal(merged[0].nilai_asli, 60);
+  assert.equal(merged[1].nilai_tugas, '');
+  const preview = calculateKatrolSempurnaKelas({ rows: merged, targetMin: 75, targetMax: 95 });
+  assert.equal(preview.eligibleCount, 1);
+  assert.equal(preview.skippedCount, 1);
+  // n1: 80*0.4 + 90*0.2 + 60*0.4 = 32 + 18 + 24 = 74
+  assert.equal(preview.items[0].nilaiAkhirAwal, 74);
+});
+
+test('buildRawNilaiProsesUpdate computes 40/20/40, clamps [0,100], and respects allowEditUjian', () => {
+  const skipped = buildRawNilaiProsesUpdate({ id: 'n1', id_siswa: 's1', nilai_asli: 70 });
+  assert.equal(skipped, null);
+
+  const coerced = buildRawNilaiProsesUpdate(
+    { id: 'n1', id_siswa: 's1', nilai_asli: 70, nilai_harian: '80', nilai_tugas: '' },
+    { coerceBlankToZero: true, allowEditUjian: false }
+  );
+  // 80*0.4 + 0*0.2 + 70*0.4 = 32 + 0 + 28 = 60
+  assert.deepEqual(coerced, {
+    nilai_harian: 80,
+    nilai_tugas: 0,
+    nilai_akhir_asli: 60,
+    nilai_katrol: 60
+  });
+
+  const withManualUjian = buildRawNilaiProsesUpdate(
+    { id: 'n2', id_siswa: 's2', nilai_asli: '120', nilai_harian: '85', nilai_tugas: '90' },
+    { allowEditUjian: true }
+  );
+  // clamped nilai_asli=100 -> 85*0.4 + 90*0.2 + 100*0.4 = 34 + 18 + 40 = 92
+  assert.deepEqual(withManualUjian, {
+    nilai_harian: 85,
+    nilai_tugas: 90,
+    nilai_akhir_asli: 92,
+    nilai_katrol: 92,
+    nilai_asli: 100
+  });
+});
+
+test('buildKatrolNilaiUpdate persists inline harian/tugas together with katrol nilai_katrol', () => {
+  const rows = [
+    { id: 'n1', id_siswa: 's1', nilai_harian: 60, nilai_tugas: 60, nilai_asli: 60 },
+    { id: 'n2', id_siswa: 's2', nilai_harian: 80, nilai_tugas: 80, nilai_asli: 80 }
+  ];
+  const res = calculateKatrolSempurnaKelas({ rows, targetMin: 75, targetMax: 95 });
+  const payload = buildKatrolNilaiUpdate(res.items[0], { allowEditUjian: false });
+  assert.deepEqual(payload, {
+    nilai_harian: 60,
+    nilai_tugas: 60,
+    nilai_akhir_asli: 60,
+    nilai_katrol: 75
+  });
+
+  const payloadWithUjian = buildKatrolNilaiUpdate(res.items[1], { allowEditUjian: true });
+  assert.deepEqual(payloadWithUjian, {
+    nilai_harian: 80,
+    nilai_tugas: 80,
+    nilai_akhir_asli: 80,
+    nilai_katrol: 95,
+    nilai_asli: 80
+  });
 });

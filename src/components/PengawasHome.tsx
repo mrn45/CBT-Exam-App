@@ -3,7 +3,7 @@ import { Target, Radio, PenTool, Scale, BarChart3, FileSearch } from 'lucide-rea
 import { motion } from 'motion/react';
 
 export function PengawasHome({ onNavigate }: { onNavigate: (path: string) => void }) {
-  const { user, settings } = useApp();
+  const { user } = useApp();
 
   const shortcuts = [
     { id: 'input_cp', label: 'Input Tujuan Pembelajaran', icon: Target, desc: 'Input Tujuan Pembelajaran yang dicapai untuk ujian', color: 'text-blue-600', bg: 'bg-blue-50', hover: 'hover:border-blue-300 hover:shadow-blue-200/50' },
@@ -11,9 +11,9 @@ export function PengawasHome({ onNavigate }: { onNavigate: (path: string) => voi
     { id: 'monitor', label: 'Live Monitor', icon: Radio, desc: 'Pantau progres ujian siswa secara real-time', color: 'text-rose-600', bg: 'bg-rose-50', hover: 'hover:border-rose-300 hover:shadow-rose-200/50' },
     { id: 'koreksi', label: 'Koreksi Essay', icon: PenTool, desc: 'Periksa dan nilai jawaban essay siswa', color: 'text-amber-600', bg: 'bg-amber-50', hover: 'hover:border-amber-300 hover:shadow-amber-200/50' },
     { id: 'pemahaman_siswa', label: 'Pemahaman Siswa', icon: BarChart3, desc: 'Persentase pemahaman soal per kelas dan per materi', color: 'text-violet-600', bg: 'bg-violet-50', hover: 'hover:border-violet-300 hover:shadow-violet-200/50' },
-    { id: 'katrol_asli', label: 'Penyesuaian Nilai', icon: Scale, desc: 'Katrol nilai akhir sempurna per kelas', color: 'text-teal-600', bg: 'bg-teal-50', hover: 'hover:border-teal-300 hover:shadow-teal-200/50' },
-    { id: 'katrol', label: 'Nilai Akhir', icon: Scale, desc: 'Kelola nilai akhir dan penyesuaian (katrol)', color: 'text-emerald-600', bg: 'bg-emerald-50', hover: 'hover:border-emerald-300 hover:shadow-emerald-200/50' },
-  ].filter(s => !(s.id === 'katrol_asli' && settings?.fitur_katrol === false));
+    { id: 'katrol_asli', label: 'Proses Nilai', icon: Scale, desc: 'Input nilai harian, tugas & katrol nilai akhir per kelas', color: 'text-teal-600', bg: 'bg-teal-50', hover: 'hover:border-teal-300 hover:shadow-teal-200/50' },
+    { id: 'katrol', label: 'Nilai Akhir', icon: Scale, desc: 'Lihat dan ekspor hasil nilai akhir dari menu Proses Nilai', color: 'text-emerald-600', bg: 'bg-emerald-50', hover: 'hover:border-emerald-300 hover:shadow-emerald-200/50' },
+  ];
 
   return (
     <div className="space-y-4 sm:space-y-6">

@@ -193,7 +193,7 @@ export function SettingsView({ defaultTab = 'umum' }: { defaultTab?: 'umum' | 'b
           <div className="flex items-start sm:items-center justify-between bg-slate-50 p-4 rounded-2xl border border-slate-100 gap-3">
             <div className="min-w-0">
               <p className="text-sm font-semibold text-slate-800">Tampilkan Jawaban Benar</p>
-              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">Jika aktif, rekap/nilai akhir di Pengawas menampilkan jumlah jawaban benar (bukan nilai asli) dan memunculkan input nilai ujian manual.</p>
+              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">Jika aktif, menu Proses Nilai dan Nilai Akhir di Pengawas menampilkan jumlah jawaban benar, dan input nilai ujian manual tersedia di menu Proses Nilai.</p>
             </div>
             <button
               type="button"

@@ -28,7 +28,6 @@ export function GenericView({ menu }: { menu: string }) {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingData, setEditingData] = useState<any>(null);
-  const [inlineValues, setInlineValues] = useState<Record<string, Record<string, string>>>({});
   const [realTimeRefresh, setRealTimeRefresh] = useState(() => {
     const saved = safeLocalStorageGet('realtime_refresh_monitor');
     return saved === null ? true : saved === 'true';
@@ -189,7 +188,7 @@ export function GenericView({ menu }: { menu: string }) {
     : menu === 'data_cp'
       ? 'Data TP'
       : menu === 'katrol'
-        ? 'Nilai Proses'
+        ? 'Nilai Akhir'
         : menu.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
   
   const getMenuSchema = () => {
@@ -220,87 +219,6 @@ export function GenericView({ menu }: { menu: string }) {
     }
     setEditingData(null);
     setModalOpen(true);
-  };
-  
-  const parseScoreInput = (val: unknown): number => {
-    if (val === '' || val === null || val === undefined) return 0;
-    const parsed = parseFloat(String(val));
-    return Number.isFinite(parsed) ? parsed : 0;
-  };
-
-  const handleProsesKatrol = async (row: any) => {
-    try {
-      const harian = parseScoreInput(inlineValues[row.id]?.nilai_harian ?? row.nilai_harian);
-      const tugas = parseScoreInput(inlineValues[row.id]?.nilai_tugas ?? row.nilai_tugas);
-      const isCustomJawabanBenar = settings?.tampilkan_jawaban_benar === true;
-      const ujian = parseScoreInput(isCustomJawabanBenar ? (inlineValues[row.id]?.nilai_asli ?? row.nilai_asli) : row.nilai_asli);
-      
-      const akhir = (harian * 0.4) + (tugas * 0.2) + (ujian * 0.4);
-      const nilai_katrol = Number.isFinite(akhir) ? Math.round(akhir) : 0;
-      
-      const updateData: any = {
-        nilai_harian: harian,
-        nilai_tugas: tugas,
-        nilai_katrol
-      };
-      if (isCustomJawabanBenar) {
-        updateData.nilai_asli = ujian;
-      }
-      
-      await updateDoc(doc(db, 'nilai', row.id), updateData);
-      if (user?.role === 'Guru' || user?.role === 'Pengawas') {
-        api.call('add_activity_log', {
-          id_user: user.id || user.username,
-          nama_user: user.nama || user.username,
-          role: user.role,
-          aktivitas: `Memproses katrol/nilai akhir untuk siswa ID: ${row.id_siswa}`
-        }).catch(() => {});
-      }
-      toast('Nilai akhir berhasil diproses', 'success');
-    } catch (err: any) {
-      toast('Gagal memproses nilai: ' + err.message, 'error');
-    }
-  };
-
-  const handleProsesSemua = async () => {
-    try {
-      if (filteredData.length === 0) return;
-      toast('Memproses nilai akhir semua siswa...', 'success');
-      
-      const promises = filteredData.map(row => {
-        const harian = parseScoreInput(inlineValues[row.id]?.nilai_harian ?? row.nilai_harian);
-        const tugas = parseScoreInput(inlineValues[row.id]?.nilai_tugas ?? row.nilai_tugas);
-        const isCustomJawabanBenar = settings?.tampilkan_jawaban_benar === true;
-        const ujian = parseScoreInput(isCustomJawabanBenar ? (inlineValues[row.id]?.nilai_asli ?? row.nilai_asli) : row.nilai_asli);
-        
-        const akhir = (harian * 0.4) + (tugas * 0.2) + (ujian * 0.4);
-        const nilai_katrol = Number.isFinite(akhir) ? Math.round(akhir) : 0;
-        
-        const updateData: any = {
-          nilai_harian: harian,
-          nilai_tugas: tugas,
-          nilai_katrol
-        };
-        if (isCustomJawabanBenar) {
-          updateData.nilai_asli = ujian;
-        }
-        
-        return updateDoc(doc(db, 'nilai', row.id), updateData);
-      });
-
-      await Promise.all(promises);
-      if (user?.role === 'Guru' || user?.role === 'Pengawas') {
-        api.call('add_activity_log', {
-          id_user: user.id || user.username,
-          nama_user: user.nama || user.username,
-          role: user.role,
-          aktivitas: `Memproses massal katrol/nilai akhir untuk ${filteredData.length} siswa`
-        }).catch(() => {});
-      }
-      toast('Berhasil memproses semua nilai akhir', 'success');
-    } catch (err: any) {
-      toast('Gagal memproses nilai: ' + err.message, 'error');
-    }
   };
 
   const handleEdit = (row: any) => {
@@ -876,24 +794,11 @@ export function GenericView({ menu }: { menu: string }) {
 
   const renderFieldContent = (row: any, c: string, rowIsCheating: boolean, isMobile = false) => {
     if (c === 'nilai_harian' || c === 'nilai_tugas') {
-      return (user?.role === 'Guru' || user?.role === 'Pengawas') ? (
-        <input 
-          type="number"
-          className={`bg-white border border-slate-200 text-slate-700 ${isMobile ? 'w-full h-10 px-3 text-sm font-semibold' : 'w-20 px-2 py-1.5 text-sm'} rounded-lg outline-none focus:border-violet-500 transition-colors`}
-          placeholder="0"
-          value={inlineValues[row.id]?.[c] ?? row[c] ?? ''}
-          onChange={(e) => {
-            setInlineValues(prev => ({
-              ...prev,
-              [row.id]: {
-                ...(prev[row.id] || {}),
-                [c]: e.target.value
-              }
-            }));
-          }}
-        />
+      const hasScore = row[c] !== undefined && row[c] !== null && row[c] !== '';
+      return hasScore ? (
+        <span className="font-semibold font-mono text-slate-700">{row[c]}</span>
       ) : (
-        <span className="font-medium text-slate-700">{row[c] ?? 0}</span>
+        <span className="text-slate-400 italic text-xs">Belum</span>
       );
     }
 
@@ -1055,31 +960,15 @@ export function GenericView({ menu }: { menu: string }) {
             displayBenar = 0;
           }
         }
+        const hasScore = row.nilai_asli !== undefined && row.nilai_asli !== null && row.nilai_asli !== '';
         return (
-          <div className="flex flex-col gap-1.5 items-start">
+          <div className="flex flex-col gap-1 items-start">
             <span className="text-xs font-bold px-2 py-1 bg-emerald-50 text-emerald-700 rounded border border-emerald-100 flex items-center gap-1 font-mono">
               {displayBenar} / {totalPG || '—'} BENAR
             </span>
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <span className="text-[10px] text-slate-400 font-bold uppercase">Nilai:</span>
-              <input 
-                type="number"
-                min="0"
-                max="100"
-                className={`bg-white border border-slate-200 text-slate-700 ${isMobile ? 'w-24 h-9 px-2.5 text-sm' : 'w-16 px-2 py-1 text-xs'} rounded-lg outline-none focus:border-violet-500 transition-colors font-bold font-mono`}
-                placeholder="0"
-                value={inlineValues[row.id]?.nilai_asli ?? row.nilai_asli ?? ''}
-                onChange={(e) => {
-                  setInlineValues(prev => ({
-                    ...prev,
-                    [row.id]: {
-                      ...(prev[row.id] || {}),
-                      nilai_asli: e.target.value
-                    }
-                  }));
-                }}
-              />
-            </div>
+            <span className="text-xs font-bold font-mono text-slate-700">
+              Nilai: {hasScore ? row.nilai_asli : '-'}
+            </span>
           </div>
         );
       }
@@ -1156,19 +1045,7 @@ export function GenericView({ menu }: { menu: string }) {
           </button>
         )}
 
-        {(menu === 'rekap' || menu === 'katrol') ? (
-          (user?.role === 'Guru' || user?.role === 'Pengawas') ? (
-            <button
-              type="button"
-              onClick={() => handleProsesKatrol(row)}
-              className={isMobile
-                ? `${mobileBtnBase} flex-1 bg-violet-600 text-white hover:bg-violet-700 shadow-xs`
-                : 'text-violet-600 bg-violet-50 hover:bg-violet-100 px-3 py-1.5 rounded-lg text-xs font-semibold btn-touch transition-colors'}
-            >
-              Proses
-            </button>
-          ) : null
-        ) : menu === 'monitor' ? null : (
+        {(menu === 'rekap' || menu === 'katrol' || menu === 'monitor') ? null : (
           <button
             type="button"
             onClick={() => handleEdit(row)}
@@ -1346,7 +1223,7 @@ export function GenericView({ menu }: { menu: string }) {
                   : menu === 'data_cp'
                     ? 'Kelola data TP pada sistem'
                     : menu === 'katrol'
-                      ? 'Kelola nilai proses pada sistem'
+                      ? 'Hasil nilai akhir dari menu Proses Nilai'
                       : `Kelola data ${title.toLowerCase()} pada sistem`}
               </p>
             </div>
@@ -1737,7 +1614,7 @@ export function GenericView({ menu }: { menu: string }) {
                     )}
 
                     {/* Card Action Buttons */}
-                    {menu !== 'log_aktivitas' && (
+                    {menu !== 'log_aktivitas' && menu !== 'katrol' && (
                       <div className="pt-3 border-t border-slate-100">
                         {renderActionButtons(row, rowIsCheating, true)}
                       </div>
@@ -1763,7 +1640,7 @@ export function GenericView({ menu }: { menu: string }) {
                               : c.replace(/_/g, ' ')}
                       </th>
                     ))}
-                    {menu !== 'log_aktivitas' && (
+                    {menu !== 'log_aktivitas' && menu !== 'katrol' && (
                       <th className="px-6 py-4 font-semibold uppercase text-xs tracking-wider text-slate-500 text-right">Aksi</th>
                     )}
                   </tr>
@@ -1784,7 +1661,7 @@ export function GenericView({ menu }: { menu: string }) {
                             {renderFieldContent(row, c, rowIsCheating, false)}
                           </td>
                         ))}
-                        {menu !== 'log_aktivitas' && (
+                        {menu !== 'log_aktivitas' && menu !== 'katrol' && (
                           <td className="px-6 py-4 text-right">
                             {renderActionButtons(row, rowIsCheating, false)}
                           </td>
@@ -1798,17 +1675,6 @@ export function GenericView({ menu }: { menu: string }) {
           </>
         )}
 
-        {(menu === 'rekap' || menu === 'katrol') && (user?.role === 'Guru' || user?.role === 'Pengawas') && filteredData.length > 0 && !loading && (
-          <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-wrap justify-end items-center px-4 sm:px-6 gap-2.5">
-            <button 
-              type="button"
-              onClick={handleProsesSemua} 
-              className="w-full sm:w-auto px-6 py-2.5 min-h-[44px] bg-violet-600 text-white font-semibold rounded-full hover:bg-violet-700 btn-touch shadow-[0_4px_15px_rgba(139,92,246,0.3)] text-sm flex items-center justify-center gap-2"
-            >
-              Proses Semua Siswa
-            </button>
-          </div>
-        )}
         {menu === 'monitor' && filteredData.length > 0 && !loading && (
           <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-wrap justify-end items-center px-4 sm:px-6 gap-2.5">
             {user?.role === 'Admin' && (

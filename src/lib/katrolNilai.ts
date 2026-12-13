@@ -9,6 +9,8 @@ export interface NilaiRowForKatrol {
   nilai_tugas?: number | string | null;
   nilai_katrol?: number | string | null;
   nilai_akhir_asli?: number | string | null;
+  benar_pg?: number | string | null;
+  nilai_pg?: number | string | null;
   status?: string;
 }
 
@@ -34,11 +36,126 @@ export interface KatrolClassResult {
   validationError: string | null;
 }
 
+export interface InlineNilaiDraft {
+  nilai_harian?: string;
+  nilai_tugas?: string;
+  nilai_asli?: string;
+}
+
 function parseOptionalScore(val: unknown): number | null {
   if (val === undefined || val === null) return null;
   if (typeof val === 'string' && val.trim() === '') return null;
   const num = Number(val);
-  return Number.isFinite(num) ? num : null;
+  return Number.isFinite(num) ? Math.min(100, Math.max(0, num)) : null;
+}
+
+export function clampScore(val: unknown, fallback = 0): number {
+  const parsed = parseOptionalScore(val);
+  return parsed === null ? fallback : parsed;
+}
+
+/**
+ * Overlays unsaved inline inputs from the Proses Nilai table onto Firestore rows
+ * so live 40/20/40 and Katrol previews update immediately as the user types.
+ */
+export function mergeInlineNilaiRows<T extends NilaiRowForKatrol>(
+  rows: T[],
+  inlineValues: Record<string, InlineNilaiDraft>
+): T[] {
+  return rows.map((row) => {
+    const draft = inlineValues[row.id];
+    if (!draft) return row;
+    return {
+      ...row,
+      nilai_harian: draft.nilai_harian !== undefined ? draft.nilai_harian : row.nilai_harian,
+      nilai_tugas: draft.nilai_tugas !== undefined ? draft.nilai_tugas : row.nilai_tugas,
+      nilai_asli: draft.nilai_asli !== undefined ? draft.nilai_asli : row.nilai_asli
+    };
+  });
+}
+
+/**
+ * Builds the Firestore update payload for saving Nilai Harian, Nilai Tugas,
+ * and computed 40/20/40 Nilai Akhir (without katrol rescaling).
+ */
+export function buildRawNilaiProsesUpdate(
+  row: NilaiRowForKatrol,
+  options: { allowEditUjian?: boolean; coerceBlankToZero?: boolean } = {}
+): {
+  nilai_harian: number;
+  nilai_tugas: number;
+  nilai_akhir_asli: number;
+  nilai_katrol: number;
+  nilai_asli?: number;
+} | null {
+  const parsedHarian = parseOptionalScore(row.nilai_harian);
+  const parsedTugas = parseOptionalScore(row.nilai_tugas);
+  if (!options.coerceBlankToZero && (parsedHarian === null || parsedTugas === null)) {
+    return null;
+  }
+
+  const nilai_harian = parsedHarian ?? 0;
+  const nilai_tugas = parsedTugas ?? 0;
+  const nilai_asli = parseOptionalScore(row.nilai_asli) ?? 0;
+  const rawAkhir = nilai_harian * 0.4 + nilai_tugas * 0.2 + nilai_asli * 0.4;
+  const roundedAkhir = Math.min(100, Math.max(0, Math.round(rawAkhir)));
+
+  const payload: {
+    nilai_harian: number;
+    nilai_tugas: number;
+    nilai_akhir_asli: number;
+    nilai_katrol: number;
+    nilai_asli?: number;
+  } = {
+    nilai_harian,
+    nilai_tugas,
+    nilai_akhir_asli: Math.round(rawAkhir * 100) / 100,
+    nilai_katrol: roundedAkhir
+  };
+
+  if (options.allowEditUjian) {
+    payload.nilai_asli = nilai_asli;
+  }
+
+  return payload;
+}
+
+/**
+ * Builds the Firestore update payload when applying Katrol Nilai Sempurna
+ * so inline Harian/Tugas (and manual Ujian if enabled) are persisted alongside `nilai_katrol`.
+ */
+export function buildKatrolNilaiUpdate(
+  item: KatrolPreviewItem,
+  options: { allowEditUjian?: boolean } = {}
+): {
+  nilai_harian: number;
+  nilai_tugas: number;
+  nilai_akhir_asli: number;
+  nilai_katrol: number;
+  nilai_asli?: number;
+} | null {
+  if (!item.hasHarianAndTugas || item.nilaiHasilKatrol === null || item.nilaiAkhirAwal === null) {
+    return null;
+  }
+
+  const payload: {
+    nilai_harian: number;
+    nilai_tugas: number;
+    nilai_akhir_asli: number;
+    nilai_katrol: number;
+    nilai_asli?: number;
+  } = {
+    nilai_harian: clampScore(item.nilaiHarian, 0),
+    nilai_tugas: clampScore(item.nilaiTugas, 0),
+    nilai_akhir_asli: item.nilaiAkhirAwal,
+    nilai_katrol: clampScore(item.nilaiHasilKatrol, 0)
+  };
+
+  if (options.allowEditUjian) {
+    payload.nilai_asli = clampScore(item.nilaiUjian, 0);
+  }
+
+  return payload;
 }
 
 /**
