@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useApp } from '../lib/context';
 import { api } from '../lib/api';
-import { isTokenFeatureEnabled } from '../lib/tokenSettings';
+import { isTokenFeatureEnabled, isKatrolFeatureEnabled } from '../lib/tokenSettings';
 import { toast } from './ui/Toast';
 import { Settings, Save, DatabaseBackup } from 'lucide-react';
 import { BackupRestorePanel } from './BackupRestorePanel';
@@ -10,6 +10,7 @@ export function SettingsView({ defaultTab = 'umum' }: { defaultTab?: 'umum' | 'b
   const { user, settings, refreshSettings } = useApp();
   const [activeTab, setActiveTab] = useState<'umum' | 'backup'>(defaultTab);
   const [savingToken, setSavingToken] = useState(false);
+  const [savingKatrol, setSavingKatrol] = useState(false);
 
   useEffect(() => {
     setActiveTab(defaultTab);
@@ -31,12 +32,39 @@ export function SettingsView({ defaultTab = 'umum' }: { defaultTab?: 'umum' | 'b
         adminName: settings.adminName || '', 
         namaSekolah: settings.namaSekolah || '',
         logo_instansi: settings.logo_instansi || '',
-        fitur_katrol: settings.fitur_katrol !== false,
+        fitur_katrol: isKatrolFeatureEnabled(settings),
         tampilkan_jawaban_benar: settings.tampilkan_jawaban_benar === true,
         fitur_token: isTokenFeatureEnabled(settings)
       });
     }
   }, [settings]);
+
+  const handleToggleKatrol = async () => {
+    if (savingKatrol) return;
+    const nextValue = !formData.fitur_katrol;
+    setFormData(prev => ({ ...prev, fitur_katrol: nextValue }));
+    setSavingKatrol(true);
+    try {
+      const res = await api.call('set_fitur_katrol', { fitur_katrol: nextValue });
+      if (res.success) {
+        await refreshSettings();
+        toast(
+          nextValue
+            ? 'Fitur Katrol Nilai DIAKTIFKAN. Fitur katrol nilai kini tampil di menu Proses Nilai.'
+            : 'Fitur Katrol Nilai DINONAKTIFKAN. Fitur katrol nilai disembunyikan dari menu Proses Nilai.',
+          'success'
+        );
+      } else {
+        setFormData(prev => ({ ...prev, fitur_katrol: !nextValue }));
+        toast('Gagal mengubah pengaturan katrol nilai: ' + res.message, 'error');
+      }
+    } catch (e: any) {
+      setFormData(prev => ({ ...prev, fitur_katrol: !nextValue }));
+      toast('Error: ' + e.message, 'error');
+    } finally {
+      setSavingKatrol(false);
+    }
+  };
 
   const handleToggleToken = async () => {
     if (savingToken) return;
@@ -178,14 +206,36 @@ export function SettingsView({ defaultTab = 'umum' }: { defaultTab?: 'umum' | 'b
             className="w-full bg-slate-50 border border-slate-200 p-3.5 sm:p-4 rounded-xl text-sm sm:text-base text-slate-900 outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-500/10 smooth-transition" 
           />
         </div>
-        <div className="flex items-center justify-between bg-slate-50 p-4 rounded-2xl border border-slate-100 gap-3">
-          <label className="text-sm font-semibold text-slate-700">Fitur Katrol Nilai</label>
+        <div className="flex items-start sm:items-center justify-between bg-slate-50 p-4 rounded-2xl border border-slate-100 gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-semibold text-slate-800">Fitur Katrol Nilai</p>
+              <span
+                data-testid="katrol-status-badge"
+                className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                  formData.fitur_katrol
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-slate-200/80 text-slate-600 border-slate-300'
+                }`}
+              >
+                {formData.fitur_katrol ? 'AKTIF (ON)' : 'NONAKTIF (OFF)'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+              Perubahan langsung tersimpan otomatis. Jika NONAKTIF (OFF), fitur katrol nilai disembunyikan dari menu Proses Nilai.
+            </p>
+          </div>
           <button
             type="button"
-            onClick={() => setFormData({...formData, fitur_katrol: !formData.fitur_katrol})}
-            className={`w-12 h-6 flex items-center rounded-full p-1 shrink-0 transition-colors ${formData.fitur_katrol ? 'bg-emerald-500' : 'bg-slate-300'}`}
+            role="switch"
+            aria-checked={formData.fitur_katrol}
+            aria-label="Toggle Fitur Katrol Nilai"
+            data-testid="toggle-fitur-katrol"
+            disabled={savingKatrol}
+            onClick={handleToggleKatrol}
+            className={`w-12 h-6 flex items-center rounded-full p-1 shrink-0 transition-colors cursor-pointer disabled:opacity-60 ${formData.fitur_katrol ? 'bg-emerald-500' : 'bg-slate-300'}`}
           >
-            <div className={`w-4 h-4 bg-white rounded-full transition-transform ${formData.fitur_katrol ? 'transform translate-x-6' : ''}`} />
+            <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${formData.fitur_katrol ? 'transform translate-x-6' : ''}`} />
           </button>
         </div>
 

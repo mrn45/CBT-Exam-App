@@ -15,6 +15,7 @@ test('NILAI_AKHIR_EXPORT_HEADERS omits id_siswa, id_kelas, id_ujian, and judul_u
     'nilai_asli',
     'nilai_harian',
     'nilai_tugas',
+    'nilai_akhir_asli',
     'nilai_katrol',
     'status',
     'status_koreksi',
@@ -81,11 +82,11 @@ test('buildNilaiExportRows and buildNilaiExportCsv resolve student, class, and m
   assert.equal(lines.length, 2);
   assert.equal(
     lines[0],
-    'nama_siswa,nama_kelas,nama_mapel,nilai_asli,nilai_harian,nilai_tugas,nilai_katrol,status,status_koreksi'
+    'nama_siswa,nama_kelas,nama_mapel,nilai_asli,nilai_harian,nilai_tugas,nilai_akhir_asli,nilai_katrol,status,status_koreksi'
   );
   assert.equal(
     lines[1],
-    '"Ahmad Fauzan","Kelas 7A","Matematika","85","80","90","84","Selesai","Sudah Dikoreksi"'
+    '"Ahmad Fauzan","Kelas 7A","Matematika","85","80","90","84","84","Selesai","Sudah Dikoreksi"'
   );
 
   const built = buildNilaiExportRows({

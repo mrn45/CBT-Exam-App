@@ -1,4 +1,5 @@
 import { findStudentByAnyId, normalizeId, SiswaRecord } from './examMonitoring';
+import { resolveHasil402040 } from './katrolNilai';
 
 export interface KelasExportRecord {
   id: string;
@@ -23,6 +24,7 @@ export interface NilaiExportRow {
   nilai_asli?: number | string | null;
   nilai_harian?: number | string | null;
   nilai_tugas?: number | string | null;
+  nilai_akhir_asli?: number | string | null;
   nilai_katrol?: number | string | null;
   status?: string;
   status_koreksi?: string;
@@ -35,6 +37,7 @@ export const NILAI_AKHIR_EXPORT_HEADERS = [
   'nilai_asli',
   'nilai_harian',
   'nilai_tugas',
+  'nilai_akhir_asli',
   'nilai_katrol',
   'status',
   'status_koreksi',
@@ -90,6 +93,15 @@ export function buildNilaiExportRows(params: {
     const mapel = mapelId ? mapelList.find((m) => normalizeId(m.id) === mapelId) : undefined;
     const mapelName = mapel?.nama || mapelId;
 
+    const hasil402040 = resolveHasil402040({
+      id: '',
+      id_siswa: String(row.id_siswa ?? ''),
+      nilai_asli: row.nilai_asli,
+      nilai_harian: row.nilai_harian,
+      nilai_tugas: row.nilai_tugas,
+      nilai_akhir_asli: row.nilai_akhir_asli,
+    });
+
     return [
       studentName,
       nama_kelas,
@@ -97,6 +109,7 @@ export function buildNilaiExportRows(params: {
       row.nilai_asli !== undefined && row.nilai_asli !== null ? String(row.nilai_asli) : '',
       row.nilai_harian !== undefined && row.nilai_harian !== null ? String(row.nilai_harian) : '',
       row.nilai_tugas !== undefined && row.nilai_tugas !== null ? String(row.nilai_tugas) : '',
+      hasil402040 !== null ? String(hasil402040) : '',
       row.nilai_katrol !== undefined && row.nilai_katrol !== null ? String(row.nilai_katrol) : '',
       row.status || '',
       row.status_koreksi || '',

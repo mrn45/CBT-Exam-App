@@ -165,3 +165,49 @@ test('buildKatrolNilaiUpdate persists inline harian/tugas together with katrol n
     nilai_asli: 80
   });
 });
+
+test('buildRawNilaiProsesUpdate supports manual Nilai Akhir input from teacher when katrol is OFF', () => {
+  // With Harian & Tugas filled + manual override
+  const overridden = buildRawNilaiProsesUpdate(
+    { id: 'n1', id_siswa: 's1', nilai_asli: 60, nilai_harian: 70, nilai_tugas: 80 },
+    { manualNilaiAkhir: '88' }
+  );
+  // 70*0.4 + 80*0.2 + 60*0.4 = 28 + 16 + 24 = 68 (stored as nilai_akhir_asli), manual = 88
+  assert.deepEqual(overridden, {
+    nilai_harian: 70,
+    nilai_tugas: 80,
+    nilai_akhir_asli: 68,
+    nilai_katrol: 88
+  });
+
+  // Manual only (Harian & Tugas left blank) -> saves nilai_katrol without forcing 0 onto Harian/Tugas
+  const manualOnly = buildRawNilaiProsesUpdate(
+    { id: 'n2', id_siswa: 's2', nilai_asli: 65 },
+    { coerceBlankToZero: true, manualNilaiAkhir: '105' }
+  );
+  assert.deepEqual(manualOnly, {
+    nilai_katrol: 100
+  });
+
+  // Cleared manual input falls back to 40/20/40
+  const clearedManual = buildRawNilaiProsesUpdate(
+    { id: 'n3', id_siswa: 's3', nilai_asli: 60, nilai_harian: 70, nilai_tugas: 80 },
+    { manualNilaiAkhir: '' }
+  );
+  assert.deepEqual(clearedManual, {
+    nilai_harian: 70,
+    nilai_tugas: 80,
+    nilai_akhir_asli: 68,
+    nilai_katrol: 68
+  });
+});
+
+test('resolveHasil402040 uses stored nilai_akhir_asli or computes fallback from components', async () => {
+  const { resolveHasil402040 } = await import('./katrolNilai');
+  assert.equal(resolveHasil402040({ id: '1', id_siswa: 's1', nilai_akhir_asli: 78.4 }), 78);
+  assert.equal(
+    resolveHasil402040({ id: '2', id_siswa: 's2', nilai_asli: 50, nilai_harian: 80, nilai_tugas: 90 }),
+    70
+  );
+  assert.equal(resolveHasil402040({ id: '3', id_siswa: 's3', nilai_asli: 80 }), null);
+});

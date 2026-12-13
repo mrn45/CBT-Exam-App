@@ -34,6 +34,29 @@ export function isTokenFeatureEnabled(settings?: TokenSettingsLike | null): bool
 }
 
 /**
+ * Parses `settings.fitur_katrol` safely across booleans, strings, and numbers.
+ * Defaults to `true` only when the field is absent/undefined.
+ */
+export function isKatrolFeatureEnabled(settings?: { fitur_katrol?: unknown } | null): boolean {
+  if (!settings || settings.fitur_katrol === undefined || settings.fitur_katrol === null) {
+    return true;
+  }
+  const raw = settings.fitur_katrol;
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'number') return raw !== 0;
+  if (typeof raw === 'string') {
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === 'false' || normalized === '0' || normalized === 'off' || normalized === 'no' || normalized === 'nonaktif') {
+      return false;
+    }
+    if (normalized === 'true' || normalized === '1' || normalized === 'on' || normalized === 'yes' || normalized === 'aktif') {
+      return true;
+    }
+  }
+  return Boolean(raw);
+}
+
+/**
  * Determines whether a login attempt must pass through token verification.
  * Only students (`role === 'Siswa'`, case-insensitive) require a token, and ONLY when
  * `fitur_token` is enabled.
@@ -97,7 +120,9 @@ export function sanitizeSettingsPayload(raw: Record<string, any>): Record<string
     if (value === undefined) continue;
     if (key === 'fitur_token') {
       clean[key] = isTokenFeatureEnabled({ fitur_token: value });
-    } else if (key === 'fitur_katrol' || key === 'tampilkan_jawaban_benar' || key === 'auto_katrol_kkm') {
+    } else if (key === 'fitur_katrol') {
+      clean[key] = isKatrolFeatureEnabled({ fitur_katrol: value });
+    } else if (key === 'tampilkan_jawaban_benar' || key === 'auto_katrol_kkm') {
       clean[key] = Boolean(value);
     } else {
       clean[key] = value;

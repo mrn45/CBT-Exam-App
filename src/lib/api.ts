@@ -27,6 +27,7 @@ import {
 } from './forceFinish';
 import {
   isTokenFeatureEnabled,
+  isKatrolFeatureEnabled,
   shouldRequireStudentToken,
   evaluateTokenVerification,
   sanitizeSettingsPayload,
@@ -593,6 +594,17 @@ class FirestoreAPI {
           );
           this.settingsCache = null;
           return { success: true, data: { fitur_token: enabled } };
+        }
+
+        case 'set_fitur_katrol': {
+          const enabled = isKatrolFeatureEnabled({ fitur_katrol: payload.fitur_katrol });
+          await setDoc(
+            doc(db, 'settings', 'global'),
+            { fitur_katrol: enabled, updatedAt: Date.now() },
+            { merge: true }
+          );
+          this.settingsCache = null;
+          return { success: true, data: { fitur_katrol: enabled } };
         }
 
         case 'get_kartu_settings': {

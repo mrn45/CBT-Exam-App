@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isTokenFeatureEnabled,
+  isKatrolFeatureEnabled,
   shouldRequireStudentToken,
   evaluateTokenVerification,
   sanitizeSettingsPayload
@@ -72,4 +73,16 @@ test('sanitizeSettingsPayload strips undefined fields and coerces fitur_token to
   assert.equal(sanitized.fitur_token, false);
   assert.equal(sanitized.fitur_katrol, true);
   assert.equal(sanitized.tampilkan_jawaban_benar, false);
+});
+
+test('isKatrolFeatureEnabled parses boolean, string, numeric, and missing values accurately', () => {
+  assert.equal(isKatrolFeatureEnabled(undefined), true);
+  assert.equal(isKatrolFeatureEnabled({}), true);
+  assert.equal(isKatrolFeatureEnabled({ fitur_katrol: true }), true);
+  assert.equal(isKatrolFeatureEnabled({ fitur_katrol: false }), false);
+  assert.equal(isKatrolFeatureEnabled({ fitur_katrol: 'false' }), false);
+  assert.equal(isKatrolFeatureEnabled({ fitur_katrol: 'OFF' }), false);
+  assert.equal(isKatrolFeatureEnabled({ fitur_katrol: 0 }), false);
+  assert.equal(isKatrolFeatureEnabled({ fitur_katrol: 1 }), true);
+  assert.equal(sanitizeSettingsPayload({ fitur_katrol: 'false' }).fitur_katrol, false);
 });

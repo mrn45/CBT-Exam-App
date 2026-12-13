@@ -40,6 +40,15 @@ export interface InlineNilaiDraft {
   nilai_harian?: string;
   nilai_tugas?: string;
   nilai_asli?: string;
+  nilai_katrol?: string;
+}
+
+export interface RawNilaiProsesPayload {
+  nilai_harian?: number;
+  nilai_tugas?: number;
+  nilai_akhir_asli?: number;
+  nilai_katrol: number;
+  nilai_asli?: number;
 }
 
 function parseOptionalScore(val: unknown): number | null {
@@ -57,6 +66,8 @@ export function clampScore(val: unknown, fallback = 0): number {
 /**
  * Overlays unsaved inline inputs from the Proses Nilai table onto Firestore rows
  * so live 40/20/40 and Katrol previews update immediately as the user types.
+ * Note: `nilai_katrol` on the row remains the persisted Firestore score so `Tersimpan`
+ * continues to display what is actually saved in the database.
  */
 export function mergeInlineNilaiRows<T extends NilaiRowForKatrol>(
   rows: T[],
@@ -76,41 +87,48 @@ export function mergeInlineNilaiRows<T extends NilaiRowForKatrol>(
 
 /**
  * Builds the Firestore update payload for saving Nilai Harian, Nilai Tugas,
- * and computed 40/20/40 Nilai Akhir (without katrol rescaling).
+ * and Nilai Akhir (using manual `manualNilaiAkhir` when provided, otherwise 40/20/40).
  */
 export function buildRawNilaiProsesUpdate(
   row: NilaiRowForKatrol,
-  options: { allowEditUjian?: boolean; coerceBlankToZero?: boolean } = {}
-): {
-  nilai_harian: number;
-  nilai_tugas: number;
-  nilai_akhir_asli: number;
-  nilai_katrol: number;
-  nilai_asli?: number;
-} | null {
+  options: {
+    allowEditUjian?: boolean;
+    coerceBlankToZero?: boolean;
+    manualNilaiAkhir?: unknown;
+  } = {}
+): RawNilaiProsesPayload | null {
   const parsedHarian = parseOptionalScore(row.nilai_harian);
   const parsedTugas = parseOptionalScore(row.nilai_tugas);
+  const parsedManual = parseOptionalScore(options.manualNilaiAkhir);
+  const nilai_asli = parseOptionalScore(row.nilai_asli) ?? 0;
+
+  // Teacher entered manual Nilai Akhir without filling Harian/Tugas yet
+  if (parsedManual !== null && parsedHarian === null && parsedTugas === null) {
+    const payload: RawNilaiProsesPayload = {
+      nilai_katrol: Math.min(100, Math.max(0, Math.round(parsedManual)))
+    };
+    if (options.allowEditUjian) {
+      payload.nilai_asli = nilai_asli;
+    }
+    return payload;
+  }
+
   if (!options.coerceBlankToZero && (parsedHarian === null || parsedTugas === null)) {
     return null;
   }
 
   const nilai_harian = parsedHarian ?? 0;
   const nilai_tugas = parsedTugas ?? 0;
-  const nilai_asli = parseOptionalScore(row.nilai_asli) ?? 0;
   const rawAkhir = nilai_harian * 0.4 + nilai_tugas * 0.2 + nilai_asli * 0.4;
   const roundedAkhir = Math.min(100, Math.max(0, Math.round(rawAkhir)));
+  const finalKatrol =
+    parsedManual !== null ? Math.min(100, Math.max(0, Math.round(parsedManual))) : roundedAkhir;
 
-  const payload: {
-    nilai_harian: number;
-    nilai_tugas: number;
-    nilai_akhir_asli: number;
-    nilai_katrol: number;
-    nilai_asli?: number;
-  } = {
+  const payload: RawNilaiProsesPayload = {
     nilai_harian,
     nilai_tugas,
     nilai_akhir_asli: Math.round(rawAkhir * 100) / 100,
-    nilai_katrol: roundedAkhir
+    nilai_katrol: finalKatrol
   };
 
   if (options.allowEditUjian) {
@@ -193,6 +211,20 @@ export function computeBaseNilaiAkhir(row: NilaiRowForKatrol): {
     nilaiUjian,
     nilaiAkhirAwal: Math.round(rawAkhir * 100) / 100
   };
+}
+
+/**
+ * Resolves the rounded 40/20/40 score (Hasil Harian + Tugas + Ujian) from stored
+ * `nilai_akhir_asli`, falling back to computing it when Harian & Tugas exist.
+ */
+export function resolveHasil402040(row: NilaiRowForKatrol): number | null {
+  const stored = parseOptionalScore(row.nilai_akhir_asli);
+  if (stored !== null) return Math.round(stored);
+  const computed = computeBaseNilaiAkhir(row);
+  if (computed.hasHarianAndTugas && computed.nilaiAkhirAwal !== null) {
+    return Math.round(computed.nilaiAkhirAwal);
+  }
+  return null;
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   mergeInlineNilaiRows
 } from '../lib/katrolNilai';
 import { getExamTargetClasses } from '../lib/examClasses';
+import { isKatrolFeatureEnabled } from '../lib/tokenSettings';
 
 export default function KatrolNilaiAsli() {
   const { user, settings } = useApp();
@@ -35,7 +36,7 @@ export default function KatrolNilaiAsli() {
   const [targetMaxInput, setTargetMaxInput] = useState<string>('95');
 
   const isTeacherRole = user?.role === 'Pengawas' || user?.role === 'Guru';
-  const fiturKatrolEnabled = settings?.fitur_katrol !== false;
+  const fiturKatrolEnabled = isKatrolFeatureEnabled(settings);
   const allowEditUjian = settings?.tampilkan_jawaban_benar === true;
 
   const teacherAllowedMapel = useMemo(() => {
@@ -220,16 +221,29 @@ export default function KatrolNilaiAsli() {
   const selectedKelasNama =
     kelasList.find((k) => normalizeId(k.id) === normalizeId(selectedKelas))?.nama || selectedKelas;
 
+  const getEffectiveManualNilaiAkhir = (item: KatrolPreviewItem) => {
+    if (fiturKatrolEnabled) return undefined;
+    const draft = inlineValues[item.row.id];
+    if (draft?.nilai_katrol !== undefined) return draft.nilai_katrol;
+    const hasComponentEdit =
+      draft?.nilai_harian !== undefined ||
+      draft?.nilai_tugas !== undefined ||
+      draft?.nilai_asli !== undefined;
+    if (hasComponentEdit) return undefined;
+    return item.row.nilai_katrol;
+  };
+
   const handleSaveSingleRow = async (item: KatrolPreviewItem) => {
     const payload = buildRawNilaiProsesUpdate(item.row, {
       allowEditUjian,
-      coerceBlankToZero: true
+      coerceBlankToZero: true,
+      manualNilaiAkhir: getEffectiveManualNilaiAkhir(item)
     });
     if (!payload) return;
 
     setSavingRowId(item.row.id);
     try {
-      await updateDoc(doc(db, 'nilai', item.row.id), payload);
+      await updateDoc(doc(db, 'nilai', item.row.id), { ...payload });
       api.invalidateCache('nilai');
       clearInlineRows([item.row.id]);
 
@@ -240,7 +254,7 @@ export default function KatrolNilaiAsli() {
             id_user: user.id || user.username,
             nama_user: user.nama || user.username,
             role: user.role,
-            aktivitas: `Menyimpan nilai proses (Harian: ${payload.nilai_harian}, Tugas: ${payload.nilai_tugas}, Akhir: ${payload.nilai_katrol}) untuk ${studentName} pada ujian "${activeUjian?.judul || selectedUjian}"`
+            aktivitas: `Menyimpan nilai proses (Harian: ${payload.nilai_harian ?? '-'}, Tugas: ${payload.nilai_tugas ?? '-'}, Akhir: ${payload.nilai_katrol}) untuk ${studentName} pada ujian "${activeUjian?.judul || selectedUjian}"`
           })
           .catch(() => {});
       }
@@ -263,24 +277,26 @@ export default function KatrolNilaiAsli() {
     const targets = katrolAkhirResult.items
       .map((item) => {
         const isEdited = Boolean(inlineValues[item.row.id]);
+        if (!fiturKatrolEnabled && !isEdited && item.nilaiTersimpan !== null) return null;
         if (!item.hasHarianAndTugas && !isEdited) return null;
         const payload = buildRawNilaiProsesUpdate(item.row, {
           allowEditUjian,
-          coerceBlankToZero: isEdited
+          coerceBlankToZero: isEdited,
+          manualNilaiAkhir: getEffectiveManualNilaiAkhir(item)
         });
         return payload ? { id: item.row.id, payload } : null;
       })
       .filter((entry): entry is { id: string; payload: NonNullable<ReturnType<typeof buildRawNilaiProsesUpdate>> } => entry !== null);
 
     if (targets.length === 0) {
-      toast('Silakan isi Nilai Harian dan Nilai Tugas minimal untuk satu siswa terlebih dahulu.', 'warning');
+      toast('Silakan isi Nilai Harian, Tugas, atau Nilai Akhir Manual minimal untuk satu siswa.', 'warning');
       return;
     }
 
     setLoading(true);
     setSuccessMsg('');
     try {
-      await Promise.all(targets.map((t) => updateDoc(doc(db, 'nilai', t.id), t.payload)));
+      await Promise.all(targets.map((t) => updateDoc(doc(db, 'nilai', t.id), { ...t.payload })));
       api.invalidateCache('nilai');
       clearInlineRows(targets.map((t) => t.id));
 
@@ -368,9 +384,13 @@ export default function KatrolNilaiAsli() {
   };
 
   const dirtyCount = classNilaiList.filter((row) => Boolean(inlineValues[row.id])).length;
-  const saveableCount = katrolAkhirResult.items.filter(
-    (item) => item.hasHarianAndTugas || Boolean(inlineValues[item.row.id])
-  ).length;
+  const saveableCount = katrolAkhirResult.items.filter((item) => {
+    const isEdited = Boolean(inlineValues[item.row.id]);
+    if (!fiturKatrolEnabled) {
+      return isEdited || (item.hasHarianAndTugas && item.nilaiTersimpan === null);
+    }
+    return item.hasHarianAndTugas || isEdited;
+  }).length;
 
   return (
     <div className="bg-white rounded-3xl shadow-xl shadow-slate-200/40 border border-slate-100 overflow-hidden w-full max-w-6xl min-w-0">
@@ -592,7 +612,11 @@ export default function KatrolNilaiAsli() {
               {dirtyCount > 0 && (
                 <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-2.5 rounded-xl text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
                   <span>Ada {dirtyCount} siswa dengan perubahan nilai yang belum disimpan ke Nilai Akhir.</span>
-                  <span className="font-mono">Klik Simpan per baris, Simpan Tanpa Katrol, atau Terapkan Katrol.</span>
+                  <span className="font-mono">
+                    {fiturKatrolEnabled
+                      ? 'Klik Simpan per baris, Simpan Tanpa Katrol, atau Terapkan Katrol.'
+                      : 'Klik Simpan per baris atau Simpan Semua Nilai.'}
+                  </span>
                 </div>
               )}
             </div>
@@ -704,9 +728,27 @@ export default function KatrolNilaiAsli() {
                             )}
                           </div>
                           <span className="text-xs text-slate-500">
-                            Akhir Awal: <strong className="font-mono text-slate-800">{item.nilaiAkhirAwal ?? '—'}</strong>
+                            {fiturKatrolEnabled ? 'Akhir Awal:' : 'Hitung 40/20/40:'}{' '}
+                            <strong className="font-mono text-slate-800">{item.nilaiAkhirAwal ?? '—'}</strong>
                           </span>
                         </div>
+
+                        {!fiturKatrolEnabled && (
+                          <div>
+                            <label className="block text-[10px] font-bold text-emerald-700 uppercase mb-1">
+                              Nilai Akhir Manual (Input Guru)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              placeholder={item.nilaiAkhirAwal !== null ? String(Math.round(item.nilaiAkhirAwal)) : '0'}
+                              value={inlineValues[item.row.id]?.nilai_katrol ?? item.row.nilai_katrol ?? ''}
+                              onChange={(e) => updateInlineField(item.row.id, 'nilai_katrol', e.target.value)}
+                              className="w-full h-10 px-3 bg-emerald-50/50 border border-emerald-200 rounded-xl text-sm font-bold font-mono text-slate-800 outline-none focus:bg-white focus:border-emerald-500"
+                            />
+                          </div>
+                        )}
 
                         <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
                           <span className="text-xs text-slate-500">
@@ -754,11 +796,18 @@ export default function KatrolNilaiAsli() {
                         <div className="text-[10px] font-medium text-slate-400">40%</div>
                       </th>
                       <th className="px-2.5 py-3 font-semibold text-center whitespace-nowrap">
-                        <div>Akhir Awal</div>
-                        <div className="text-[10px] font-medium text-slate-400">Sebelum Katrol</div>
+                        <div>{fiturKatrolEnabled ? 'Akhir Awal' : 'Hasil 40/20/40'}</div>
+                        <div className="text-[10px] font-medium text-slate-400">
+                          {fiturKatrolEnabled ? 'Sebelum Katrol' : 'Harian + Tugas + Ujian'}
+                        </div>
                       </th>
-                      {fiturKatrolEnabled && (
+                      {fiturKatrolEnabled ? (
                         <th className="px-3 py-3 font-semibold text-center whitespace-nowrap">Preview Katrol</th>
+                      ) : (
+                        <th className="px-2.5 py-3 font-semibold text-center whitespace-nowrap">
+                          <div>Nilai Akhir</div>
+                          <div className="text-[10px] font-medium text-slate-400">Input Manual Guru</div>
+                        </th>
                       )}
                       <th className="px-3 py-3 font-semibold text-center whitespace-nowrap">
                         <div>Tersimpan</div>
@@ -770,7 +819,7 @@ export default function KatrolNilaiAsli() {
                   <tbody>
                     {katrolAkhirResult.items.length === 0 ? (
                       <tr>
-                        <td colSpan={fiturKatrolEnabled ? 8 : 7} className="px-6 py-12 text-center text-slate-500 font-medium">
+                        <td colSpan={8} className="px-6 py-12 text-center text-slate-500 font-medium">
                           Belum ada data nilai siswa di Kelas {selectedKelasNama || '-'} untuk ujian ini.
                         </td>
                       </tr>
@@ -852,7 +901,7 @@ export default function KatrolNilaiAsli() {
                                 <span className="text-slate-400 text-xs">—</span>
                               )}
                             </td>
-                            {fiturKatrolEnabled && (
+                            {fiturKatrolEnabled ? (
                               <td className="px-3 py-3 text-center whitespace-nowrap">
                                 {item.hasHarianAndTugas && item.nilaiHasilKatrol !== null ? (
                                   <div className="inline-flex items-center gap-1.5">
@@ -877,6 +926,20 @@ export default function KatrolNilaiAsli() {
                                     Isi Harian/Tugas
                                   </span>
                                 )}
+                              </td>
+                            ) : (
+                              <td className="px-2.5 py-3 text-center whitespace-nowrap">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={100}
+                                  aria-label={`Nilai Akhir Manual ${sInfo.nama}`}
+                                  data-testid={`input-nilai-akhir-manual-${item.row.id}`}
+                                  placeholder={item.nilaiAkhirAwal !== null ? String(Math.round(item.nilaiAkhirAwal)) : '0'}
+                                  value={inlineValues[item.row.id]?.nilai_katrol ?? item.row.nilai_katrol ?? ''}
+                                  onChange={(e) => updateInlineField(item.row.id, 'nilai_katrol', e.target.value)}
+                                  className="w-20 px-2.5 py-1.5 text-center font-mono font-bold text-sm bg-white border border-emerald-200 rounded-lg outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                                />
                               </td>
                             )}
                             <td className="px-3 py-3 text-center font-mono whitespace-nowrap">

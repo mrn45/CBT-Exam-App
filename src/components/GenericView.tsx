@@ -13,6 +13,8 @@ import { isForceFinishedStatus } from '../lib/forceFinish';
 import { safeLocalStorageGet, safeLocalStorageSet } from '../lib/browserCompat';
 import { JenisSoal, parseAnswerOptions, toggleComplexOption } from '../lib/questionTypes';
 import { buildNilaiExportCsv } from '../lib/exportNilai';
+import { resolveHasil402040 } from '../lib/katrolNilai';
+import { isKatrolFeatureEnabled } from '../lib/tokenSettings';
 import {
   examMatchesAnyClass,
   examMatchesClass,
@@ -200,7 +202,8 @@ export function GenericView({ menu }: { menu: string }) {
     if (menu === 'data_cp') return ['id_mapel', 'id_kelas', 'capaian_pembelajaran', 'deskripsi'];
     if (menu === 'bank_soal') return ['id_ujian', 'pertanyaan', 'opsi_a', 'opsi_b', 'opsi_c', 'opsi_d', 'opsi_e', 'jawaban_benar'];
     if (menu === 'ujian') return ['judul', 'id_mapel', 'id_kelas', 'waktu_mulai', 'durasi_menit', 'min_kumpul', 'jml_soal', 'jml_essay', 'jml_opsi', 'nilai_kkm', 'status', 'file_pdf'];
-    if (menu === 'rekap' || menu === 'katrol') return ['id_siswa', 'nilai_asli', 'nilai_harian', 'nilai_tugas', 'nilai_katrol', 'status', 'status_koreksi'];
+    if (menu === 'katrol') return ['id_siswa', 'nilai_asli', 'nilai_akhir_asli', 'nilai_katrol', 'status', 'status_koreksi'];
+    if (menu === 'rekap') return ['id_siswa', 'nilai_asli', 'nilai_harian', 'nilai_tugas', 'nilai_akhir_asli', 'nilai_katrol', 'status', 'status_koreksi'];
     if (menu === 'koreksi') return ['id_ujian', 'id_siswa', 'nilai_asli', 'status', 'jawaban_essay', 'status_koreksi'];
     if (menu === 'monitor') return ['id_ujian', 'id_siswa', 'status', 'pelanggaran', 'terjawab'];
     if (menu === 'log_aktivitas') return ['timestamp', 'role', 'nama_user', 'aktivitas'];
@@ -763,8 +766,11 @@ export function GenericView({ menu }: { menu: string }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const katrolFeatureEnabled = isKatrolFeatureEnabled(settings);
+
   const getColumnLabel = (c: string) => {
-    if (c === 'nilai_katrol') return 'NILAI AKHIR';
+    if (c === 'nilai_akhir_asli') return 'HASIL 40/20/40';
+    if (c === 'nilai_katrol') return katrolFeatureEnabled ? 'NILAI AKHIR' : 'NILAI AKHIR (INPUT MANUAL)';
     if (c === 'nilai_kkm') return 'NILAI KKTP';
     if (c === 'capaian_pembelajaran' && (menu === 'input_cp' || menu === 'data_cp')) return 'TUJUAN PEMBELAJARAN';
     if (c === 'id_kelas') return 'KELAS';
@@ -986,6 +992,21 @@ export function GenericView({ menu }: { menu: string }) {
             <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${!hasScore ? 'bg-slate-100 text-slate-500' : isPass ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
               KKTP: {ujk.nilai_kkm} {hasScore ? (isPass ? '(Lulus)' : '(Remedial)') : ''}
             </span>
+          )}
+        </div>
+      );
+    }
+
+    if (c === 'nilai_akhir_asli') {
+      const hasil = resolveHasil402040(row);
+      const hasScore = hasil !== null;
+      return (
+        <div className="flex flex-col items-start gap-0.5">
+          <span className={`font-bold ${hasScore ? 'px-2 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-800 font-mono' : 'text-slate-400 italic'}`}>
+            {hasScore ? hasil : 'Belum Ada'}
+          </span>
+          {hasScore && (
+            <span className="text-[10px] text-slate-400 font-medium">40% H + 20% T + 40% U</span>
           )}
         </div>
       );
@@ -1631,13 +1652,17 @@ export function GenericView({ menu }: { menu: string }) {
                   <tr>
                     {schema.map(c => (
                       <th key={c} className="px-6 py-4 font-semibold uppercase text-xs tracking-wider text-slate-500">
-                        {c === 'nilai_katrol'
-                          ? 'NILAI AKHIR'
-                          : c === 'nilai_kkm'
-                            ? 'NILAI KKTP'
-                            : c === 'capaian_pembelajaran' && (menu === 'input_cp' || menu === 'data_cp')
-                              ? 'TUJUAN PEMBELAJARAN'
-                              : c.replace(/_/g, ' ')}
+                        {c === 'nilai_akhir_asli'
+                          ? 'HASIL 40/20/40'
+                          : c === 'nilai_katrol'
+                            ? katrolFeatureEnabled
+                              ? 'NILAI AKHIR'
+                              : 'NILAI AKHIR (INPUT MANUAL)'
+                            : c === 'nilai_kkm'
+                              ? 'NILAI KKTP'
+                              : c === 'capaian_pembelajaran' && (menu === 'input_cp' || menu === 'data_cp')
+                                ? 'TUJUAN PEMBELAJARAN'
+                                : c.replace(/_/g, ' ')}
                       </th>
                     ))}
                     {menu !== 'log_aktivitas' && menu !== 'katrol' && (
