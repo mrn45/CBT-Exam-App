@@ -2,6 +2,7 @@ import { useApp } from '../lib/context';
 import { isKatrolFeatureEnabled } from '../lib/tokenSettings';
 import { Target, Radio, PenTool, Scale, BarChart3, FileSearch } from 'lucide-react';
 import { motion } from 'motion/react';
+import { TeacherProgressWidget } from './TeacherProgressWidget';
 
 export function PengawasHome({ onNavigate }: { onNavigate: (path: string) => void }) {
   const { user, settings } = useApp();
@@ -32,9 +33,11 @@ export function PengawasHome({ onNavigate }: { onNavigate: (path: string) => voi
         <div className="absolute bottom-0 left-0 w-48 h-48 bg-fuchsia-400/20 blur-[80px] pointer-events-none rounded-full"></div>
         <h3 className="text-2xl sm:text-3xl font-semibold mb-1.5 sm:mb-2 tracking-tight relative z-10 break-words">Halo, {user?.nama}! 👋</h3>
         <p className="text-slate-500 text-xs sm:text-base max-w-lg relative z-10 leading-relaxed">
-          Selamat datang di Dasbor Pengawas. Pilih menu pintasan di bawah ini untuk mengelola dan memantau ujian secara cepat.
+          Selamat datang di Dasbor Guru. Pantau progres tugas Anda dan pilih menu pintasan di bawah ini untuk mengelola ujian secara cepat.
         </p>
       </div>
+
+      <TeacherProgressWidget onNavigate={onNavigate} />
 
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6">
         {shortcuts.map((s, idx) => {
